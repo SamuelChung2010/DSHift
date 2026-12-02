@@ -433,6 +433,22 @@ const agentMenuItems = collectByClass(agentMenuTree, 'dsc-mode-menu-item')
 if (agentMenuItems[1].props['aria-checked'] !== true || agentMenuItems[0].props['aria-checked'] !== false) {
   throw new Error('the Agent row must be checked in Agent mode')
 }
+// The Agent menu is anchored under the native brand row and rides the top layer
+// so the sidebar's clipping cannot cut its first row.
+const anchoredMenu = React.createElement(captured.ModeMenu, {
+  current: 'agent',
+  panelRef: { current: null },
+  triggerRef: { current: null },
+  onSelect() {},
+  onClose() {},
+  anchor: { top: 104, left: 20, width: 260 },
+})
+const anchoredMenuNode = collectByClass(anchoredMenu, 'dsc-mode-menu')[0]
+if (anchoredMenuNode?.props?.popover !== 'manual') throw new Error('the Agent mode menu must be a manual popover')
+if (anchoredMenuNode.props.style.top !== '104px' || anchoredMenuNode.props.style.left !== '20px') {
+  throw new Error('the Agent menu must use its viewport anchor')
+}
+if (anchoredMenuNode.props.style.width !== '260px') throw new Error('the Agent menu must keep its sidebar width')
 // The Agent brand keeps the native artwork and adds only an independent arrow;
 // its menu stays closed until the arrow is used.
 render('AgentBrandName', captured.AgentBrandName)

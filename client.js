@@ -11508,6 +11508,10 @@ function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose, anchor = n
     role: 'menu',
     'aria-label': t('modeMenuLabel'),
     'data-placement': 'bottom',
+    // The Agent menu rides inside the native brand button, whose sidebar
+    // ancestors clip a fixed panel. A manual popover lifts the same panel into
+    // the top layer, where the viewport anchor coordinates stay exact.
+    ...(anchor === null ? {} : { popover: 'manual' }),
     style: anchor === null
       ? { '--dsc-popover-offset': '6px' }
       : { top: `${anchor.top}px`, left: `${anchor.left}px`, width: `${anchor.width}px` },
@@ -11555,6 +11559,7 @@ function AgentBrandName() {
   const triggerRef = React.useRef(null)
   const panelRef = React.useRef(null)
   const focusOnce = React.useRef(false)
+  const shownRef = React.useRef(null)
   useOutsideDismiss(open, () => setOpen(false), panelRef, triggerRef)
   React.useLayoutEffect(() => {
     if (!open || typeof window === 'undefined') {
@@ -11570,7 +11575,10 @@ function AgentBrandName() {
       const width = Math.round(Math.min(280, Math.max(220, (rowRect?.width ?? 280) - 16)))
       const left = Math.max(8, Math.round((rowRect?.left ?? triggerRect.left) + 8))
       setAnchor({
-        top: Math.round((rowRect?.bottom ?? triggerRect.bottom) + 4),
+        // Start at the brand row's own bottom so the taller panel covers the
+        // native New Session button underneath instead of leaving its top edge
+        // visible in a gap.
+        top: Math.round(rowRect?.bottom ?? triggerRect.bottom),
         left: Math.min(left, Math.max(8, (window.innerWidth || 0) - width - 8)),
         width,
       })
@@ -11583,6 +11591,41 @@ function AgentBrandName() {
       window.removeEventListener('scroll', update, true)
     }
   }, [open])
+  // Lift the Agent menu into the top layer once it has an anchor: the native
+  // sidebar clips ordinary fixed children, which used to cut the first row and
+  // leave the New Session button peeking out below it.
+  React.useLayoutEffect(() => {
+    if (!open) {
+      const shown = shownRef.current
+      shownRef.current = null
+      if (shown !== null) {
+        try {
+          if (typeof shown.hidePopover === 'function' && shown.matches(':popover-open')) shown.hidePopover()
+        } catch {
+          // The panel may already be detached.
+        }
+      }
+      return
+    }
+    const panel = panelRef.current
+    if (panel === null) return
+    try {
+      if (panel.getAttribute?.('popover') !== 'manual') panel.setAttribute?.('popover', 'manual')
+      if (typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) panel.showPopover()
+    } catch {
+      // Older WebView: the fixed panel still renders, clipped as before.
+    }
+    shownRef.current = panel
+  }, [open, anchor])
+  React.useEffect(() => () => {
+    const shown = shownRef.current
+    if (shown === null) return
+    try {
+      if (typeof shown.hidePopover === 'function' && shown.matches(':popover-open')) shown.hidePopover()
+    } catch {
+      // Already detached.
+    }
+  }, [])
   React.useEffect(() => {
     if (!open) {
       focusOnce.current = false
@@ -15702,16 +15745,27 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   left: 0;
   right: 0;
   width: auto;
+  padding: 5px;
   -webkit-app-region: no-drag;
+}
+/* The Agent menu is a manual popover so the native sidebar's clipping stops at
+   the top layer instead of cutting the panel. Reset the UA popover box; the
+   inline anchor still owns top/left/width. */
+.dsc-mode-menu[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 0;
+  overflow-y: auto;
 }
 .dsc-mode-menu-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  min-height: 48px;
-  padding: 7px 9px;
+  min-height: 56px;
+  padding: 10px;
   border: 0;
   border-radius: var(--dsc-radius-row);
   background: transparent;

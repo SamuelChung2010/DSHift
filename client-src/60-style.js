@@ -452,16 +452,27 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   left: 0;
   right: 0;
   width: auto;
+  padding: 5px;
   -webkit-app-region: no-drag;
+}
+/* The Agent menu is a manual popover so the native sidebar's clipping stops at
+   the top layer instead of cutting the panel. Reset the UA popover box; the
+   inline anchor still owns top/left/width. */
+.dsc-mode-menu[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 0;
+  overflow-y: auto;
 }
 .dsc-mode-menu-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  min-height: 48px;
-  padding: 7px 9px;
+  min-height: 56px;
+  padding: 10px;
   border: 0;
   border-radius: var(--dsc-radius-row);
   background: transparent;
