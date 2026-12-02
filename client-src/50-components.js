@@ -1512,7 +1512,7 @@ function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose, anchor = n
     // the top layer, where the viewport anchor coordinates stay exact.
     ...(anchor === null ? {} : { popover: 'manual' }),
     style: anchor === null
-      ? { '--dsc-popover-offset': '6px' }
+      ? { '--dsc-popover-offset': '2px' }
       : { top: `${anchor.top}px`, left: `${anchor.left}px`, width: `${anchor.width}px` },
     // The Agent entry lives inside the native brand button; the menu must not
     // reach that button's New Session action.

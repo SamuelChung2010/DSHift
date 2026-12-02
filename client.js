@@ -11513,7 +11513,7 @@ function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose, anchor = n
     // the top layer, where the viewport anchor coordinates stay exact.
     ...(anchor === null ? {} : { popover: 'manual' }),
     style: anchor === null
-      ? { '--dsc-popover-offset': '6px' }
+      ? { '--dsc-popover-offset': '2px' }
       : { top: `${anchor.top}px`, left: `${anchor.left}px`, width: `${anchor.width}px` },
     // The Agent entry lives inside the native brand button; the menu must not
     // reach that button's New Session action.
@@ -15745,7 +15745,7 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   left: 0;
   right: 0;
   width: auto;
-  padding: 5px;
+  padding: 6px;
   -webkit-app-region: no-drag;
 }
 /* The Agent menu is a manual popover so the native sidebar's clipping stops at
@@ -15764,8 +15764,8 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  min-height: 56px;
-  padding: 10px;
+  min-height: 68px;
+  padding: 12px 10px;
   border: 0;
   border-radius: var(--dsc-radius-row);
   background: transparent;
