@@ -21,7 +21,7 @@ function popoverItemSelector() {
  * Runs in the capture phase so a press on another control still closes this
  * one before that control handles the click.
  */
-function useOutsideDismiss(open, onClose, panelRef, triggerRef) {
+function useOutsideDismiss(open, onClose, panelRef, triggerRef, ignoreSelector = null) {
   const closeRef = React.useRef(onClose)
   closeRef.current = onClose
   React.useEffect(() => {
@@ -31,11 +31,14 @@ function useOutsideDismiss(open, onClose, panelRef, triggerRef) {
       if (!(target instanceof Node)) return
       if (panelRef.current?.contains(target)) return
       if (triggerRef.current?.contains(target)) return
+      // An anchored menu that watches the sidebar width must survive the drag
+      // handle's own pointerdown; otherwise it would close before resizing.
+      if (ignoreSelector !== null && target instanceof Element && target.closest(ignoreSelector) !== null) return
       closeRef.current()
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, panelRef, triggerRef])
+  }, [open, panelRef, triggerRef, ignoreSelector])
 }
 
 /**

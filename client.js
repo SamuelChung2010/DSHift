@@ -9100,7 +9100,7 @@ function popoverItemSelector() {
  * Runs in the capture phase so a press on another control still closes this
  * one before that control handles the click.
  */
-function useOutsideDismiss(open, onClose, panelRef, triggerRef) {
+function useOutsideDismiss(open, onClose, panelRef, triggerRef, ignoreSelector = null) {
   const closeRef = React.useRef(onClose)
   closeRef.current = onClose
   React.useEffect(() => {
@@ -9110,11 +9110,14 @@ function useOutsideDismiss(open, onClose, panelRef, triggerRef) {
       if (!(target instanceof Node)) return
       if (panelRef.current?.contains(target)) return
       if (triggerRef.current?.contains(target)) return
+      // An anchored menu that watches the sidebar width must survive the drag
+      // handle's own pointerdown; otherwise it would close before resizing.
+      if (ignoreSelector !== null && target instanceof Element && target.closest(ignoreSelector) !== null) return
       closeRef.current()
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, panelRef, triggerRef])
+  }, [open, panelRef, triggerRef, ignoreSelector])
 }
 
 /**
@@ -11560,19 +11563,21 @@ function AgentBrandName() {
   const panelRef = React.useRef(null)
   const focusOnce = React.useRef(false)
   const shownRef = React.useRef(null)
-  useOutsideDismiss(open, () => setOpen(false), panelRef, triggerRef)
+  useOutsideDismiss(open, () => setOpen(false), panelRef, triggerRef, '[data-side="sidebar"]')
   React.useLayoutEffect(() => {
     if (!open || typeof window === 'undefined') {
       setAnchor(null)
       return undefined
     }
+    const trigger = triggerRef.current
+    if (trigger === null) return undefined
+    const row = trigger.closest('[data-window-drag]')
     const update = () => {
-      const trigger = triggerRef.current
-      if (trigger === null) return
-      const row = trigger.closest('[data-window-drag]')
       const rowRect = row?.getBoundingClientRect?.() ?? null
       const triggerRect = trigger.getBoundingClientRect()
-      const width = Math.round(Math.min(280, Math.max(220, (rowRect?.width ?? 280) - 16)))
+      // Follow the native sidebar's own width (the row spans it) instead of a
+      // fixed cap, so dragging the sidebar resizes the menu with it.
+      const width = Math.max(160, Math.round((rowRect?.width ?? 280) - 16))
       const left = Math.max(8, Math.round((rowRect?.left ?? triggerRect.left) + 8))
       setAnchor({
         // Start at the brand row's own bottom so the taller panel covers the
@@ -11586,9 +11591,17 @@ function AgentBrandName() {
     update()
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
+    // The native sidebar is resized by a drag that fires no window resize, so a
+    // row observer keeps the anchored panel in step with its width.
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
+    if (observer !== null) {
+      if (row !== null) observer.observe(row)
+      observer.observe(trigger.parentElement ?? trigger)
+    }
     return () => {
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
+      observer?.disconnect()
     }
   }, [open])
   // Lift the Agent menu into the top layer once it has an anchor: the native
