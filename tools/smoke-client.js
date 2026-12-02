@@ -384,6 +384,56 @@ if (settingsModal.length !== 1 || settingsModal[0].type !== 'dialog') {
 render('Composer', captured.Composer)
 render('ModeSwitch', captured.ModeSwitch)
 render('Sidebar', captured.Sidebar)
+// Brand dropdown: the Chat sidebar trigger carries the menu affordance, and the
+// menu itself keeps the two-row title/description layout with one check.
+const sidebarTree = React.createElement(captured.Sidebar)
+const brandTriggerNode = collectByClass(sidebarTree, 'dsc-brand-trigger')[0]
+if (brandTriggerNode === undefined) throw new Error('the Chat brand dropdown trigger is missing')
+if (brandTriggerNode.props['aria-haspopup'] !== 'menu' || brandTriggerNode.props['aria-expanded'] !== false) {
+  throw new Error('the Chat brand trigger must expose a closed menu')
+}
+if (collectByClass(brandTriggerNode, 'dsc-brand-chevron').length !== 1) {
+  throw new Error('the Chat brand trigger needs exactly one chevron')
+}
+if (collectByClass(brandTriggerNode, 'dsc-sidebar-collapse').length !== 0) {
+  throw new Error('the collapse control must stay outside the mode trigger')
+}
+const zhModeDict = captured.DICTS.zh
+const enModeDict = captured.DICTS.en
+for (const key of ['modeMenuLabel', 'chatModeDesc', 'agentModeDesc']) {
+  if (typeof zhModeDict[key] !== 'string' || typeof enModeDict[key] !== 'string') {
+    throw new Error(`the mode menu must be localized: ${key}`)
+  }
+}
+const renderModeMenu = current => React.createElement(captured.ModeMenu, {
+  current,
+  panelRef: { current: null },
+  triggerRef: { current: null },
+  onSelect() {},
+  onClose() {},
+})
+render('ModeMenu-chat', captured.ModeMenu, {
+  current: 'chat', panelRef: { current: null }, triggerRef: { current: null }, onSelect() {}, onClose() {},
+})
+const chatMenuTree = renderModeMenu('chat')
+const chatMenuItems = collectByClass(chatMenuTree, 'dsc-mode-menu-item')
+if (chatMenuItems.length !== 2) throw new Error(`the mode menu needs two rows, got ${chatMenuItems.length}`)
+if (chatMenuItems[0].props['aria-checked'] !== true || chatMenuItems[1].props['aria-checked'] !== false) {
+  throw new Error('the current mode must be the checked row')
+}
+if (collectByClass(chatMenuTree, 'dsc-mode-menu-check').length !== 1) {
+  throw new Error('exactly the current mode shows a check')
+}
+const chatMenuText = collectionText(chatMenuTree)
+if (!chatMenuText.includes(zhModeDict.chatModeDesc) || !chatMenuText.includes(zhModeDict.agentModeDesc)) {
+  throw new Error('both mode rows need their secondary description')
+}
+const agentMenuTree = renderModeMenu('agent')
+const agentMenuItems = collectByClass(agentMenuTree, 'dsc-mode-menu-item')
+if (agentMenuItems[1].props['aria-checked'] !== true || agentMenuItems[0].props['aria-checked'] !== false) {
+  throw new Error('the Agent row must be checked in Agent mode')
+}
+console.log('MODE_MENU_OK')
 render('SidebarResizer', captured.SidebarResizer, { onDraggingChange() {} })
 render('DeepSeekLockup', captured.DeepSeekLockup, { height: 24 })
 

@@ -15,6 +15,9 @@ const DICT_ZH = {
   agentMode: 'Agent',
   agentModeFull: 'Agent 模式',
   modeSwitchLabel: '切换 Chat 与 Agent 模式',
+  modeMenuLabel: '切换模式',
+  chatModeDesc: '对话、学习与探索',
+  agentModeDesc: '开发、执行与自动化',
   newChat: '新对话',
   searchChats: '搜索对话与消息',
   today: '今天',
@@ -548,6 +551,9 @@ const DICT_EN = {
   agentMode: 'Agent',
   agentModeFull: 'Agent mode',
   modeSwitchLabel: 'Switch between Chat and Agent',
+  modeMenuLabel: 'Switch mode',
+  chatModeDesc: 'Create, learn, and explore',
+  agentModeDesc: 'Build, execute, and automate',
   newChat: 'New chat',
   searchChats: 'Search chats and messages',
   today: 'Today',
@@ -11002,6 +11008,55 @@ function SidebarResizer({ onDraggingChange }) {
   })
 }
 
+/**
+ * The Chat brand dropdown. Two mode rows carry a title and a secondary line,
+ * and the current mode keeps a trailing check. It reuses the popover material
+ * and the WAI-ARIA menu keyboard contract of the composer menus: Arrow keys
+ * wrap, Home/End jump, Escape closes and returns focus to the trigger, and Tab
+ * closes without swallowing the browser's focus move.
+ *
+ * It is a presentational sibling of the composer popovers, so it has no
+ * backdrop: an outside pointer press is dismissed by the trigger's
+ * `useOutsideDismiss` and reaches the control underneath.
+ */
+function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
+  const t = useT()
+  const items = [
+    { mode: 'chat', title: t('chatMode'), description: t('chatModeDesc') },
+    { mode: 'agent', title: t('agentMode'), description: t('agentModeDesc') },
+  ]
+  return h('div', {
+    ref: panelRef,
+    className: 'dsc-popover dsc-mode-menu',
+    role: 'menu',
+    'aria-label': t('modeMenuLabel'),
+    'data-placement': 'bottom',
+    style: { '--dsc-popover-offset': '6px' },
+    onKeyDown: event => handleMenuKeyDown(event, {
+      container: panelRef.current,
+      onClose,
+      trigger: triggerRef,
+    }),
+  },
+    items.map(item => h('button', {
+      key: item.mode,
+      type: 'button',
+      role: 'menuitemradio',
+      'aria-checked': current === item.mode,
+      className: 'dsc-mode-menu-item',
+      onClick: () => onSelect(item.mode),
+    },
+      h('span', { className: 'dsc-mode-menu-copy' },
+        h('span', { className: 'dsc-mode-menu-title' }, item.title),
+        h('span', { className: 'dsc-mode-menu-desc' }, item.description),
+      ),
+      current === item.mode
+        ? h('span', { className: 'dsc-mode-menu-check' }, h(Icon, { name: 'check', size: 15 }))
+        : null,
+    )),
+  )
+}
+
 function Sidebar() {
   const t = useT()
   const conversations = useChat(state => state.conversations)
@@ -11013,6 +11068,27 @@ function Sidebar() {
   const [search, setSearch] = React.useState({ query: '', pending: false, results: [], error: '' })
   const searchSequence = React.useRef(0)
   const searchRef = React.useRef(null)
+  // The brand dropdown is view-local state: switching modes keeps the store
+  // (conversations, drafts, workspace, execution) untouched, and closing the
+  // surface unmounts the menu with the Chat view.
+  const [modeMenuOpen, setModeMenuOpen] = React.useState(false)
+  const modeMenuRef = React.useRef(null)
+  const modeTriggerRef = React.useRef(null)
+  useOutsideDismiss(modeMenuOpen, () => setModeMenuOpen(false), modeMenuRef, modeTriggerRef)
+  React.useEffect(() => {
+    if (!modeMenuOpen) return
+    focusMenuItem(modeMenuRef.current, 'first')
+  }, [modeMenuOpen])
+  const selectMode = (mode) => {
+    setModeMenuOpen(false)
+    // The current row only closes the menu; it must not re-focus the composer
+    // or reset anything.
+    if (mode === currentMode()) {
+      modeTriggerRef.current?.focus?.()
+      return
+    }
+    chatActions.setMode(mode)
+  }
   React.useEffect(() => {
     const text = query.trim()
     if (text === '') {
@@ -11083,12 +11159,48 @@ function Sidebar() {
   )
   const searching = query.trim() !== ''
   return h('aside', { className: 'dsc-sidebar-inner' },
-    h('div', { className: 'dsc-sidebar-brand' },
-      h('div', { className: 'dsc-brand-lockup' }, h(DeepSeekLockup, { height: 24 })),
-      h('button', {
-        type: 'button', className: 'dsc-icon-button dsc-sidebar-collapse', title: t('collapseSidebar'),
-        'aria-label': t('collapseSidebar'), onClick: () => chatStore.set({ sidebarOpen: false }),
-      }, h(Icon, { name: 'sidebar', size: 16 })),
+    h('div', { className: 'dsc-brand-area' },
+      h('div', { className: 'dsc-sidebar-brand' },
+        h('button', {
+          ref: modeTriggerRef,
+          type: 'button',
+          className: cx('dsc-brand-trigger', modeMenuOpen && 'is-open'),
+          'aria-haspopup': 'menu',
+          'aria-expanded': modeMenuOpen,
+          'aria-label': t('modeMenuLabel'),
+          onClick: () => setModeMenuOpen(value => !value),
+          onKeyDown: (event) => {
+            if (event.key === 'Escape' && modeMenuOpen) {
+              event.preventDefault()
+              setModeMenuOpen(false)
+              return
+            }
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setModeMenuOpen(true)
+            }
+          },
+        },
+          h('span', { className: 'dsc-brand-lockup' }, h(DeepSeekLockup, { height: 24 })),
+          h(Icon, { name: 'chevronDown', size: 14, className: 'dsc-brand-chevron' }),
+        ),
+        h('button', {
+          type: 'button', className: 'dsc-icon-button dsc-sidebar-collapse', title: t('collapseSidebar'),
+          'aria-label': t('collapseSidebar'), onClick: () => chatStore.set({ sidebarOpen: false }),
+        }, h(Icon, { name: 'sidebar', size: 16 })),
+      ),
+      modeMenuOpen
+        ? h(ModeMenu, {
+            current: currentMode(),
+            panelRef: modeMenuRef,
+            triggerRef: modeTriggerRef,
+            onSelect: selectMode,
+            onClose: () => {
+              setModeMenuOpen(false)
+              modeTriggerRef.current?.focus?.()
+            },
+          })
+        : null,
     ),
     h('button', {
       type: 'button', className: 'dsc-new-chat',
@@ -14854,7 +14966,14 @@ html[data-platform='darwin'] .dsc-root:has(.dsc-sidebar-column.is-open) .dsc-mai
 /* Brand row: centers the lockup on the native sidebar's Windows logo line (a
    40px row with a 1px optical lift, i.e. a 21px center inset) rather than the
    taller Chat header, so the whale + wordmark sit level with the Harness Agent
-   brand beside the shared switch. */
+   brand beside the shared switch.
+   The row is one dropdown trigger plus the collapse control; the trigger keeps
+   the lockup's exact size, line and left inset, and only a quiet chevron is
+   added after the wordmark. */
+.dsc-brand-area {
+  flex: none;
+  position: relative;
+}
 .dsc-sidebar-brand {
   flex: none;
   display: flex;
@@ -14864,6 +14983,34 @@ html[data-platform='darwin'] .dsc-root:has(.dsc-sidebar-column.is-open) .dsc-mai
   padding: 0 2px 0 8px;
   overflow: hidden;
 }
+.dsc-brand-trigger {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+/* The brand row clips its children, so the ring sits inside the trigger. */
+.dsc-brand-trigger:focus-visible { outline-offset: -2px; }
+.dsc-brand-chevron {
+  flex: none;
+  color: var(--dsc-tertiary);
+  opacity: 0.72;
+  transition: transform 140ms var(--dsc-ease), opacity 140ms ease;
+}
+.dsc-brand-trigger:hover .dsc-brand-chevron,
+.dsc-brand-trigger.is-open .dsc-brand-chevron {
+  color: var(--dsc-muted);
+  opacity: 1;
+}
+.dsc-brand-trigger.is-open .dsc-brand-chevron { transform: rotate(180deg); }
 /* macOS: the native sidebar's logo row is a window-drag row and sits exactly
    under Chat's brand row. App-region rectangles outrank paint order, so the
    covered Agent row would swallow the collapse control. Opt the Chat row and
@@ -14871,7 +15018,7 @@ html[data-platform='darwin'] .dsc-root:has(.dsc-sidebar-column.is-open) .dsc-mai
 html[data-platform='darwin'] .dsc-sidebar-brand,
 html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-drag; }
 .dsc-brand-lockup {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -14879,6 +15026,46 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   overflow: hidden;
 }
 .dsc-brand-logo { display: block; flex: none; }
+/* Brand dropdown: the composer popover's material, inset into the column and
+   anchored under the brand row. */
+.dsc-mode-menu {
+  left: 0;
+  right: 0;
+  width: auto;
+  -webkit-app-region: no-drag;
+}
+.dsc-mode-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--dsc-radius-row);
+  background: transparent;
+  color: var(--dsc-text);
+  text-align: left;
+}
+.dsc-mode-menu-item:hover,
+.dsc-mode-menu-item:focus-visible { background: var(--dsc-interactive); }
+/* The menu highlights the whole row; a second focus ring would stack on it. */
+.dsc-root .dsc-mode-menu-item:focus-visible { outline: none; }
+.dsc-mode-menu-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.dsc-mode-menu-title { font-size: 13.5px; line-height: 18px; font-weight: 600; }
+.dsc-mode-menu-desc { font-size: 12px; line-height: 16px; color: var(--dsc-tertiary); }
+.dsc-mode-menu-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsc-link);
+}
 .dsc-sidebar-collapse { flex: none; width: 28px; height: 28px; border-radius: 8px; }
 /* New conversation: native New Session geometry (38px bar, 12px radius,
    elevated fill) with icon and label centred as one group. */
@@ -17240,6 +17427,7 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     installUploadDiagnostics,
     ChatRoot,
     ModeSwitch,
+    ModeMenu,
     SettingsDialog,
     MemorySettingsPane,
     MemoryImportDialog,

@@ -386,7 +386,14 @@ html[data-platform='darwin'] .dsc-root:has(.dsc-sidebar-column.is-open) .dsc-mai
 /* Brand row: centers the lockup on the native sidebar's Windows logo line (a
    40px row with a 1px optical lift, i.e. a 21px center inset) rather than the
    taller Chat header, so the whale + wordmark sit level with the Harness Agent
-   brand beside the shared switch. */
+   brand beside the shared switch.
+   The row is one dropdown trigger plus the collapse control; the trigger keeps
+   the lockup's exact size, line and left inset, and only a quiet chevron is
+   added after the wordmark. */
+.dsc-brand-area {
+  flex: none;
+  position: relative;
+}
 .dsc-sidebar-brand {
   flex: none;
   display: flex;
@@ -396,6 +403,34 @@ html[data-platform='darwin'] .dsc-root:has(.dsc-sidebar-column.is-open) .dsc-mai
   padding: 0 2px 0 8px;
   overflow: hidden;
 }
+.dsc-brand-trigger {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+/* The brand row clips its children, so the ring sits inside the trigger. */
+.dsc-brand-trigger:focus-visible { outline-offset: -2px; }
+.dsc-brand-chevron {
+  flex: none;
+  color: var(--dsc-tertiary);
+  opacity: 0.72;
+  transition: transform 140ms var(--dsc-ease), opacity 140ms ease;
+}
+.dsc-brand-trigger:hover .dsc-brand-chevron,
+.dsc-brand-trigger.is-open .dsc-brand-chevron {
+  color: var(--dsc-muted);
+  opacity: 1;
+}
+.dsc-brand-trigger.is-open .dsc-brand-chevron { transform: rotate(180deg); }
 /* macOS: the native sidebar's logo row is a window-drag row and sits exactly
    under Chat's brand row. App-region rectangles outrank paint order, so the
    covered Agent row would swallow the collapse control. Opt the Chat row and
@@ -403,7 +438,7 @@ html[data-platform='darwin'] .dsc-root:has(.dsc-sidebar-column.is-open) .dsc-mai
 html[data-platform='darwin'] .dsc-sidebar-brand,
 html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-drag; }
 .dsc-brand-lockup {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -411,6 +446,46 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   overflow: hidden;
 }
 .dsc-brand-logo { display: block; flex: none; }
+/* Brand dropdown: the composer popover's material, inset into the column and
+   anchored under the brand row. */
+.dsc-mode-menu {
+  left: 0;
+  right: 0;
+  width: auto;
+  -webkit-app-region: no-drag;
+}
+.dsc-mode-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--dsc-radius-row);
+  background: transparent;
+  color: var(--dsc-text);
+  text-align: left;
+}
+.dsc-mode-menu-item:hover,
+.dsc-mode-menu-item:focus-visible { background: var(--dsc-interactive); }
+/* The menu highlights the whole row; a second focus ring would stack on it. */
+.dsc-root .dsc-mode-menu-item:focus-visible { outline: none; }
+.dsc-mode-menu-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.dsc-mode-menu-title { font-size: 13.5px; line-height: 18px; font-weight: 600; }
+.dsc-mode-menu-desc { font-size: 12px; line-height: 16px; color: var(--dsc-tertiary); }
+.dsc-mode-menu-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsc-link);
+}
 .dsc-sidebar-collapse { flex: none; width: 28px; height: 28px; border-radius: 8px; }
 /* New conversation: native New Session geometry (38px bar, 12px radius,
    elevated fill) with icon and label centred as one group. */

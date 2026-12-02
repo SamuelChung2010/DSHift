@@ -37,6 +37,7 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     installUploadDiagnostics,
     ChatRoot,
     ModeSwitch,
+    ModeMenu,
     SettingsDialog,
     MemorySettingsPane,
     MemoryImportDialog,

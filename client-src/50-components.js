@@ -1371,6 +1371,55 @@ function SidebarResizer({ onDraggingChange }) {
   })
 }
 
+/**
+ * The Chat brand dropdown. Two mode rows carry a title and a secondary line,
+ * and the current mode keeps a trailing check. It reuses the popover material
+ * and the WAI-ARIA menu keyboard contract of the composer menus: Arrow keys
+ * wrap, Home/End jump, Escape closes and returns focus to the trigger, and Tab
+ * closes without swallowing the browser's focus move.
+ *
+ * It is a presentational sibling of the composer popovers, so it has no
+ * backdrop: an outside pointer press is dismissed by the trigger's
+ * `useOutsideDismiss` and reaches the control underneath.
+ */
+function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
+  const t = useT()
+  const items = [
+    { mode: 'chat', title: t('chatMode'), description: t('chatModeDesc') },
+    { mode: 'agent', title: t('agentMode'), description: t('agentModeDesc') },
+  ]
+  return h('div', {
+    ref: panelRef,
+    className: 'dsc-popover dsc-mode-menu',
+    role: 'menu',
+    'aria-label': t('modeMenuLabel'),
+    'data-placement': 'bottom',
+    style: { '--dsc-popover-offset': '6px' },
+    onKeyDown: event => handleMenuKeyDown(event, {
+      container: panelRef.current,
+      onClose,
+      trigger: triggerRef,
+    }),
+  },
+    items.map(item => h('button', {
+      key: item.mode,
+      type: 'button',
+      role: 'menuitemradio',
+      'aria-checked': current === item.mode,
+      className: 'dsc-mode-menu-item',
+      onClick: () => onSelect(item.mode),
+    },
+      h('span', { className: 'dsc-mode-menu-copy' },
+        h('span', { className: 'dsc-mode-menu-title' }, item.title),
+        h('span', { className: 'dsc-mode-menu-desc' }, item.description),
+      ),
+      current === item.mode
+        ? h('span', { className: 'dsc-mode-menu-check' }, h(Icon, { name: 'check', size: 15 }))
+        : null,
+    )),
+  )
+}
+
 function Sidebar() {
   const t = useT()
   const conversations = useChat(state => state.conversations)
@@ -1382,6 +1431,27 @@ function Sidebar() {
   const [search, setSearch] = React.useState({ query: '', pending: false, results: [], error: '' })
   const searchSequence = React.useRef(0)
   const searchRef = React.useRef(null)
+  // The brand dropdown is view-local state: switching modes keeps the store
+  // (conversations, drafts, workspace, execution) untouched, and closing the
+  // surface unmounts the menu with the Chat view.
+  const [modeMenuOpen, setModeMenuOpen] = React.useState(false)
+  const modeMenuRef = React.useRef(null)
+  const modeTriggerRef = React.useRef(null)
+  useOutsideDismiss(modeMenuOpen, () => setModeMenuOpen(false), modeMenuRef, modeTriggerRef)
+  React.useEffect(() => {
+    if (!modeMenuOpen) return
+    focusMenuItem(modeMenuRef.current, 'first')
+  }, [modeMenuOpen])
+  const selectMode = (mode) => {
+    setModeMenuOpen(false)
+    // The current row only closes the menu; it must not re-focus the composer
+    // or reset anything.
+    if (mode === currentMode()) {
+      modeTriggerRef.current?.focus?.()
+      return
+    }
+    chatActions.setMode(mode)
+  }
   React.useEffect(() => {
     const text = query.trim()
     if (text === '') {
@@ -1452,12 +1522,48 @@ function Sidebar() {
   )
   const searching = query.trim() !== ''
   return h('aside', { className: 'dsc-sidebar-inner' },
-    h('div', { className: 'dsc-sidebar-brand' },
-      h('div', { className: 'dsc-brand-lockup' }, h(DeepSeekLockup, { height: 24 })),
-      h('button', {
-        type: 'button', className: 'dsc-icon-button dsc-sidebar-collapse', title: t('collapseSidebar'),
-        'aria-label': t('collapseSidebar'), onClick: () => chatStore.set({ sidebarOpen: false }),
-      }, h(Icon, { name: 'sidebar', size: 16 })),
+    h('div', { className: 'dsc-brand-area' },
+      h('div', { className: 'dsc-sidebar-brand' },
+        h('button', {
+          ref: modeTriggerRef,
+          type: 'button',
+          className: cx('dsc-brand-trigger', modeMenuOpen && 'is-open'),
+          'aria-haspopup': 'menu',
+          'aria-expanded': modeMenuOpen,
+          'aria-label': t('modeMenuLabel'),
+          onClick: () => setModeMenuOpen(value => !value),
+          onKeyDown: (event) => {
+            if (event.key === 'Escape' && modeMenuOpen) {
+              event.preventDefault()
+              setModeMenuOpen(false)
+              return
+            }
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setModeMenuOpen(true)
+            }
+          },
+        },
+          h('span', { className: 'dsc-brand-lockup' }, h(DeepSeekLockup, { height: 24 })),
+          h(Icon, { name: 'chevronDown', size: 14, className: 'dsc-brand-chevron' }),
+        ),
+        h('button', {
+          type: 'button', className: 'dsc-icon-button dsc-sidebar-collapse', title: t('collapseSidebar'),
+          'aria-label': t('collapseSidebar'), onClick: () => chatStore.set({ sidebarOpen: false }),
+        }, h(Icon, { name: 'sidebar', size: 16 })),
+      ),
+      modeMenuOpen
+        ? h(ModeMenu, {
+            current: currentMode(),
+            panelRef: modeMenuRef,
+            triggerRef: modeTriggerRef,
+            onSelect: selectMode,
+            onClose: () => {
+              setModeMenuOpen(false)
+              modeTriggerRef.current?.focus?.()
+            },
+          })
+        : null,
     ),
     h('button', {
       type: 'button', className: 'dsc-new-chat',
