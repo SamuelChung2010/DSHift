@@ -470,8 +470,9 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
 }
 .dsc-mode-menu-item:hover,
 .dsc-mode-menu-item:focus-visible { background: var(--dsc-interactive); }
-/* The menu highlights the whole row; a second focus ring would stack on it. */
-.dsc-root .dsc-mode-menu-item:focus-visible { outline: none; }
+/* The menu highlights the whole row; a second focus ring would stack on it.
+   The rule also covers the Agent entry, which renders outside the Chat root. */
+.dsc-mode-menu-item:focus-visible { outline: none; }
 .dsc-mode-menu-copy {
   display: flex;
   flex-direction: column;
@@ -485,6 +486,45 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   display: inline-flex;
   align-items: center;
   color: var(--dsc-link);
+}
+/* Agent brand: the native deepseek HARNESS artwork plus an independent
+   dropdown arrow. The native row is a New Session button on Windows/Web and a
+   window-drag region on macOS, so the arrow opts out of both and stops its
+   events from reaching the button; the menu itself is fixed beside the row. */
+.dsc-harness-wordmark { display: block; flex: none; }
+.dsc-agent-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: inherit;
+}
+.dsc-agent-brand svg { display: block; flex: none; }
+.dsc-agent-brand-trigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, #8a8f99);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.dsc-agent-brand-trigger:hover,
+.dsc-agent-brand-trigger.is-open { color: var(--dsw-alias-label-primary, #16181d); }
+.dsc-agent-brand-trigger:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, #4d6bff);
+  outline-offset: 0;
+}
+.dsc-mode-menu.is-fixed {
+  position: fixed;
+  z-index: 60;
+  -webkit-app-region: no-drag;
 }
 .dsc-sidebar-collapse { flex: none; width: 28px; height: 28px; border-radius: 8px; }
 /* New conversation: native New Session geometry (38px bar, 12px radius,

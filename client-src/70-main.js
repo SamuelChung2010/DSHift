@@ -19,6 +19,18 @@ function apply(ctx) {
     order: 5,
     locale: CHAT_NS,
   }, ChatRoot))
+  // The Agent brand: keep the native name artwork but append the mode arrow.
+  // The fixed-position menu and the stopped events leave New Session and the
+  // macOS drag region untouched.
+  ctx.slots.inject('sidebar.brand.name', () => ctx.slots.register({
+    name: 'sidebar.brand.name',
+    id: 'deepseek-chat-mode:agent-brand',
+    locale: CHAT_NS,
+    // The shipped official name occupies priority 0; the lowest priority
+    // renders, so this entry shadows it and keeps the same artwork plus the
+    // arrow.
+    priority: -1,
+  }, AgentBrandName))
   if (chatStore.state.open) void ensureBoot()
 }
 
@@ -38,6 +50,7 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     ChatRoot,
     ModeSwitch,
     ModeMenu,
+    AgentBrandName,
     SettingsDialog,
     MemorySettingsPane,
     MemoryImportDialog,

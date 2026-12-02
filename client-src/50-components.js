@@ -1382,7 +1382,7 @@ function SidebarResizer({ onDraggingChange }) {
  * backdrop: an outside pointer press is dismissed by the trigger's
  * `useOutsideDismiss` and reaches the control underneath.
  */
-function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
+function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose, anchor = null }) {
   const t = useT()
   const items = [
     { mode: 'chat', title: t('chatMode'), description: t('chatModeDesc') },
@@ -1390,11 +1390,17 @@ function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
   ]
   return h('div', {
     ref: panelRef,
-    className: 'dsc-popover dsc-mode-menu',
+    className: cx('dsc-popover dsc-mode-menu', anchor !== null && 'is-fixed'),
     role: 'menu',
     'aria-label': t('modeMenuLabel'),
     'data-placement': 'bottom',
-    style: { '--dsc-popover-offset': '6px' },
+    style: anchor === null
+      ? { '--dsc-popover-offset': '6px' }
+      : { top: `${anchor.top}px`, left: `${anchor.left}px`, width: `${anchor.width}px` },
+    // The Agent entry lives inside the native brand button; the menu must not
+    // reach that button's New Session action.
+    onPointerDown: event => event.stopPropagation(),
+    onClick: event => event.stopPropagation(),
     onKeyDown: event => handleMenuKeyDown(event, {
       container: panelRef.current,
       onClose,
@@ -1417,6 +1423,117 @@ function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
         ? h('span', { className: 'dsc-mode-menu-check' }, h(Icon, { name: 'check', size: 15 }))
         : null,
     )),
+  )
+}
+
+/**
+ * The Agent-side brand entry. The native sidebar owns the brand row and its
+ * New Session / window-drag behavior, so this occupant only replaces the
+ * `sidebar.brand.name` artwork with the official wordmark plus an independent
+ * arrow. The arrow stops every pointer and key event from reaching the native
+ * button, and its menu is fixed-positioned beside the row so the sidebar's
+ * clipping and the row's drag region cannot swallow it.
+ */
+function AgentBrandName() {
+  const t = useT()
+  const [open, setOpen] = React.useState(false)
+  const [anchor, setAnchor] = React.useState(null)
+  const triggerRef = React.useRef(null)
+  const panelRef = React.useRef(null)
+  const focusOnce = React.useRef(false)
+  useOutsideDismiss(open, () => setOpen(false), panelRef, triggerRef)
+  React.useLayoutEffect(() => {
+    if (!open || typeof window === 'undefined') {
+      setAnchor(null)
+      return undefined
+    }
+    const update = () => {
+      const trigger = triggerRef.current
+      if (trigger === null) return
+      const row = trigger.closest('[data-window-drag]')
+      const rowRect = row?.getBoundingClientRect?.() ?? null
+      const triggerRect = trigger.getBoundingClientRect()
+      const width = Math.round(Math.min(280, Math.max(220, (rowRect?.width ?? 280) - 16)))
+      const left = Math.max(8, Math.round((rowRect?.left ?? triggerRect.left) + 8))
+      setAnchor({
+        top: Math.round((rowRect?.bottom ?? triggerRect.bottom) + 4),
+        left: Math.min(left, Math.max(8, (window.innerWidth || 0) - width - 8)),
+        width,
+      })
+    }
+    update()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [open])
+  React.useEffect(() => {
+    if (!open) {
+      focusOnce.current = false
+      return
+    }
+    if (anchor === null || focusOnce.current) return
+    focusOnce.current = true
+    focusMenuItem(panelRef.current, 'first')
+  }, [open, anchor])
+  const selectMode = (mode) => {
+    setOpen(false)
+    if (mode === currentMode()) {
+      triggerRef.current?.focus?.()
+      return
+    }
+    chatActions.setMode(mode)
+  }
+  return h('span', { className: 'dsc-agent-brand' },
+    h(DeepSeekHarnessName, null),
+    h('span', {
+      ref: triggerRef,
+      role: 'button',
+      tabIndex: 0,
+      className: cx('dsc-agent-brand-trigger', open && 'is-open'),
+      'aria-haspopup': 'menu',
+      'aria-expanded': open,
+      'aria-label': t('modeMenuLabel'),
+      onClick: (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        setOpen(value => !value)
+      },
+      onKeyDown: (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(value => !value)
+          return
+        }
+        if (event.key === 'Escape' && open) {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(false)
+          return
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(true)
+        }
+      },
+    }, h(Icon, { name: 'chevronDown', size: 14 })),
+    open && anchor !== null
+      ? h('div', { className: 'dsc-shell' }, h(ModeMenu, {
+          current: currentMode(),
+          panelRef,
+          triggerRef,
+          onSelect: selectMode,
+          onClose: () => {
+            setOpen(false)
+            triggerRef.current?.focus?.()
+          },
+          anchor,
+        }))
+      : null,
   )
 }
 

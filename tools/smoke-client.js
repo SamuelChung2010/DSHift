@@ -433,6 +433,21 @@ const agentMenuItems = collectByClass(agentMenuTree, 'dsc-mode-menu-item')
 if (agentMenuItems[1].props['aria-checked'] !== true || agentMenuItems[0].props['aria-checked'] !== false) {
   throw new Error('the Agent row must be checked in Agent mode')
 }
+// The Agent brand keeps the native artwork and adds only an independent arrow;
+// its menu stays closed until the arrow is used.
+render('AgentBrandName', captured.AgentBrandName)
+const agentBrandTree = React.createElement(captured.AgentBrandName)
+if (collectByClass(agentBrandTree, 'dsc-harness-wordmark').length !== 1) {
+  throw new Error('the Agent brand must render the official wordmark')
+}
+const agentArrow = collectByClass(agentBrandTree, 'dsc-agent-brand-trigger')[0]
+if (agentArrow === undefined || agentArrow.props['aria-haspopup'] !== 'menu'
+  || agentArrow.props['aria-expanded'] !== false) {
+  throw new Error('the Agent brand arrow must expose a closed menu')
+}
+if (collectByClass(agentBrandTree, 'dsc-mode-menu').length !== 0) {
+  throw new Error('the Agent mode menu must stay closed until the arrow is used')
+}
 console.log('MODE_MENU_OK')
 render('SidebarResizer', captured.SidebarResizer, { onDraggingChange() {} })
 render('DeepSeekLockup', captured.DeepSeekLockup, { height: 24 })

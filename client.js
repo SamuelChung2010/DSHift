@@ -8999,6 +8999,44 @@ function DeepSeekLockup({ height = 24, className = '' }) {
   }, DEEPSEEK_LOCKUP.paths.map((d, index) => h('path', { key: index, d, fill: 'currentColor' })))
 }
 
+/**
+ * HARNESS lettering inside the native badge, copied from the official Harness
+ * wordmark so the Agent brand keeps its exact artwork when the name slot is
+ * replaced. The badge plate is drawn separately with `currentColor`.
+ */
+const HARNESS_BADGE_LETTERS = [
+  'M132.848 8.93205H134.08V16.137H132.848V8.93205ZM136.5 8.93205H137.732V16.137H136.5V8.93205ZM133.365 13.024V11.99H137.193V13.024H133.365Z',
+  'M140.397 14.432L140.672 13.453H143.202L143.532 14.432H140.397ZM140.287 16.137H139.055L141.277 8.93205H142.201L142.146 9.74605L140.947 13.915H140.969L140.287 16.137ZM145.039 16.137H143.741L143.07 13.948L143.081 13.937L141.871 9.74605L141.926 8.93205H142.817L145.039 16.137Z',
+  'M146.846 8.93205H149.068C149.852 8.93205 150.443 9.11538 150.839 9.48205C151.235 9.84138 151.433 10.3327 151.433 10.956C151.433 11.22 151.396 11.4657 151.323 11.693C151.249 11.9204 151.125 12.1257 150.949 12.309C150.773 12.4924 150.531 12.65 150.223 12.782C149.922 12.9067 149.541 13.0057 149.079 13.079V13.321H146.846V12.639L148.023 12.485C148.631 12.4044 149.09 12.298 149.398 12.166C149.706 12.034 149.915 11.8764 150.025 11.693C150.135 11.5024 150.19 11.2934 150.19 11.066C150.19 10.6994 150.083 10.417 149.871 10.219C149.658 10.021 149.324 9.92205 148.87 9.92205H146.846V8.93205ZM146.395 8.93205H147.627V16.137H146.395V8.93205ZM151.917 16.093V16.137H150.366L149.024 14.322C148.87 14.1094 148.73 13.9407 148.606 13.816C148.481 13.684 148.345 13.5887 148.199 13.53C148.052 13.464 147.872 13.42 147.66 13.398C147.447 13.3687 147.176 13.3504 146.846 13.343V13.145H149.079C149.233 13.211 149.368 13.2844 149.486 13.365C149.61 13.4457 149.735 13.5447 149.86 13.662C149.992 13.7794 150.138 13.937 150.3 14.135L151.917 16.093Z',
+  'M153.58 9.57005L153.591 8.93205H154.46L157.584 15.51V16.137H156.704L153.58 9.57005ZM158.024 16.137H156.968L156.88 8.93205H158.024V16.137ZM154.24 16.137H153.096V8.93205H154.152L154.24 16.137Z',
+  'M159.963 8.93205H161.206V16.137H159.963V8.93205ZM160.095 9.96605V8.93205H164.858V9.96605H160.095ZM160.095 16.137V15.103H164.902V16.137H160.095ZM160.095 13.013V11.99H164.374V13.013H160.095Z',
+  'M169.052 15.257C169.543 15.257 169.895 15.1654 170.108 14.982C170.328 14.7987 170.438 14.5457 170.438 14.223C170.438 14.047 170.405 13.8967 170.339 13.772C170.273 13.6474 170.152 13.5337 169.976 13.431C169.807 13.321 169.558 13.2147 169.228 13.112L168.491 12.881C167.846 12.6757 167.38 12.4044 167.094 12.067C166.808 11.7297 166.665 11.3007 166.665 10.78C166.665 10.428 166.76 10.1017 166.951 9.80105C167.142 9.50038 167.428 9.25838 167.809 9.07505C168.19 8.89172 168.663 8.80005 169.228 8.80005C169.631 8.80005 169.998 8.82938 170.328 8.88805C170.665 8.93938 171.039 9.01638 171.45 9.11905L171.274 10.175C170.834 10.0504 170.442 9.96238 170.097 9.91105C169.76 9.85238 169.463 9.82305 169.206 9.82305C168.737 9.82305 168.403 9.90738 168.205 10.076C168.007 10.2374 167.908 10.439 167.908 10.681C167.908 10.857 167.941 11.0147 168.007 11.154C168.073 11.286 168.19 11.407 168.359 11.517C168.535 11.627 168.784 11.7334 169.107 11.836L169.866 12.078C170.526 12.276 170.995 12.5327 171.274 12.848C171.553 13.156 171.692 13.585 171.692 14.135C171.692 14.5604 171.589 14.9344 171.384 15.257C171.179 15.5797 170.878 15.8327 170.482 16.016C170.093 16.1994 169.609 16.291 169.03 16.291C168.627 16.291 168.212 16.247 167.787 16.159C167.362 16.071 166.9 15.9427 166.401 15.774L166.665 14.718C167.156 14.894 167.6 15.0297 167.996 15.125C168.399 15.213 168.751 15.257 169.052 15.257Z',
+  'M175.809 15.257C176.3 15.257 176.652 15.1654 176.865 14.982C177.085 14.7987 177.195 14.5457 177.195 14.223C177.195 14.047 177.162 13.8967 177.096 13.772C177.03 13.6474 176.909 13.5337 176.733 13.431C176.564 13.321 176.315 13.2147 175.985 13.112L175.248 12.881C174.603 12.6757 174.137 12.4044 173.851 12.067C173.565 11.7297 173.422 11.3007 173.422 10.78C173.422 10.428 173.517 10.1017 173.708 9.80105C173.899 9.50038 174.185 9.25838 174.566 9.07505C174.947 8.89172 175.42 8.80005 175.985 8.80005C176.388 8.80005 176.755 8.82938 177.085 8.88805C177.422 8.93938 177.796 9.01638 178.207 9.11905L178.031 10.175C177.591 10.0504 177.199 9.96238 176.854 9.91105C176.517 9.85238 176.22 9.82305 175.963 9.82305C175.494 9.82305 175.16 9.90738 174.962 10.076C174.764 10.2374 174.665 10.439 174.665 10.681C174.665 10.857 174.698 11.0147 174.764 11.154C174.83 11.286 174.947 11.407 175.116 11.517C175.292 11.627 175.541 11.7334 175.864 11.836L176.623 12.078C177.283 12.276 177.752 12.5327 178.031 12.848C178.31 13.156 178.449 13.585 178.449 14.135C178.449 14.5604 178.346 14.9344 178.141 15.257C177.936 15.5797 177.635 15.8327 177.239 16.016C176.85 16.1994 176.366 16.291 175.787 16.291C175.384 16.291 174.969 16.247 174.544 16.159C174.119 16.071 173.657 15.9427 173.158 15.774L173.422 14.718C173.913 14.894 174.357 15.0297 174.753 15.125C175.156 15.213 175.508 15.257 175.809 15.257Z',
+]
+
+/**
+ * The official `deepseek HARNESS` name artwork, rendered from the same
+ * geometry the shipped brand occupant uses. The native mark slot still owns
+ * the whale, so only the wordmark and badge are drawn here; the extra arrow
+ * is appended by the Agent brand entry beside this artwork.
+ */
+function DeepSeekHarnessName() {
+  return h('svg', {
+    className: 'dsc-harness-wordmark',
+    width: 156,
+    height: 24,
+    viewBox: '26 0 156 24',
+    fill: 'none',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  },
+    DEEPSEEK_LOCKUP.paths.slice(1).map((d, index) => h('path', { key: `word${index}`, d, fill: 'currentColor' })),
+    h('rect', { key: 'badge', x: 129.348, y: 5.5, width: 52, height: 14, rx: 2, fill: 'currentColor' }),
+    h('g', { key: 'letters', fill: 'var(--dsw-alias-label-primary-inverted)' },
+      HARNESS_BADGE_LETTERS.map((d, index) => h('path', { key: index, d }))),
+  )
+}
+
 /* ---- 47-model.js ---- */
 /**
  * Model selection for Chat mode.
@@ -11019,7 +11057,7 @@ function SidebarResizer({ onDraggingChange }) {
  * backdrop: an outside pointer press is dismissed by the trigger's
  * `useOutsideDismiss` and reaches the control underneath.
  */
-function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
+function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose, anchor = null }) {
   const t = useT()
   const items = [
     { mode: 'chat', title: t('chatMode'), description: t('chatModeDesc') },
@@ -11027,11 +11065,17 @@ function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
   ]
   return h('div', {
     ref: panelRef,
-    className: 'dsc-popover dsc-mode-menu',
+    className: cx('dsc-popover dsc-mode-menu', anchor !== null && 'is-fixed'),
     role: 'menu',
     'aria-label': t('modeMenuLabel'),
     'data-placement': 'bottom',
-    style: { '--dsc-popover-offset': '6px' },
+    style: anchor === null
+      ? { '--dsc-popover-offset': '6px' }
+      : { top: `${anchor.top}px`, left: `${anchor.left}px`, width: `${anchor.width}px` },
+    // The Agent entry lives inside the native brand button; the menu must not
+    // reach that button's New Session action.
+    onPointerDown: event => event.stopPropagation(),
+    onClick: event => event.stopPropagation(),
     onKeyDown: event => handleMenuKeyDown(event, {
       container: panelRef.current,
       onClose,
@@ -11054,6 +11098,117 @@ function ModeMenu({ current, panelRef, triggerRef, onSelect, onClose }) {
         ? h('span', { className: 'dsc-mode-menu-check' }, h(Icon, { name: 'check', size: 15 }))
         : null,
     )),
+  )
+}
+
+/**
+ * The Agent-side brand entry. The native sidebar owns the brand row and its
+ * New Session / window-drag behavior, so this occupant only replaces the
+ * `sidebar.brand.name` artwork with the official wordmark plus an independent
+ * arrow. The arrow stops every pointer and key event from reaching the native
+ * button, and its menu is fixed-positioned beside the row so the sidebar's
+ * clipping and the row's drag region cannot swallow it.
+ */
+function AgentBrandName() {
+  const t = useT()
+  const [open, setOpen] = React.useState(false)
+  const [anchor, setAnchor] = React.useState(null)
+  const triggerRef = React.useRef(null)
+  const panelRef = React.useRef(null)
+  const focusOnce = React.useRef(false)
+  useOutsideDismiss(open, () => setOpen(false), panelRef, triggerRef)
+  React.useLayoutEffect(() => {
+    if (!open || typeof window === 'undefined') {
+      setAnchor(null)
+      return undefined
+    }
+    const update = () => {
+      const trigger = triggerRef.current
+      if (trigger === null) return
+      const row = trigger.closest('[data-window-drag]')
+      const rowRect = row?.getBoundingClientRect?.() ?? null
+      const triggerRect = trigger.getBoundingClientRect()
+      const width = Math.round(Math.min(280, Math.max(220, (rowRect?.width ?? 280) - 16)))
+      const left = Math.max(8, Math.round((rowRect?.left ?? triggerRect.left) + 8))
+      setAnchor({
+        top: Math.round((rowRect?.bottom ?? triggerRect.bottom) + 4),
+        left: Math.min(left, Math.max(8, (window.innerWidth || 0) - width - 8)),
+        width,
+      })
+    }
+    update()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [open])
+  React.useEffect(() => {
+    if (!open) {
+      focusOnce.current = false
+      return
+    }
+    if (anchor === null || focusOnce.current) return
+    focusOnce.current = true
+    focusMenuItem(panelRef.current, 'first')
+  }, [open, anchor])
+  const selectMode = (mode) => {
+    setOpen(false)
+    if (mode === currentMode()) {
+      triggerRef.current?.focus?.()
+      return
+    }
+    chatActions.setMode(mode)
+  }
+  return h('span', { className: 'dsc-agent-brand' },
+    h(DeepSeekHarnessName, null),
+    h('span', {
+      ref: triggerRef,
+      role: 'button',
+      tabIndex: 0,
+      className: cx('dsc-agent-brand-trigger', open && 'is-open'),
+      'aria-haspopup': 'menu',
+      'aria-expanded': open,
+      'aria-label': t('modeMenuLabel'),
+      onClick: (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        setOpen(value => !value)
+      },
+      onKeyDown: (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(value => !value)
+          return
+        }
+        if (event.key === 'Escape' && open) {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(false)
+          return
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(true)
+        }
+      },
+    }, h(Icon, { name: 'chevronDown', size: 14 })),
+    open && anchor !== null
+      ? h('div', { className: 'dsc-shell' }, h(ModeMenu, {
+          current: currentMode(),
+          panelRef,
+          triggerRef,
+          onSelect: selectMode,
+          onClose: () => {
+            setOpen(false)
+            triggerRef.current?.focus?.()
+          },
+          anchor,
+        }))
+      : null,
   )
 }
 
@@ -15050,8 +15205,9 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
 }
 .dsc-mode-menu-item:hover,
 .dsc-mode-menu-item:focus-visible { background: var(--dsc-interactive); }
-/* The menu highlights the whole row; a second focus ring would stack on it. */
-.dsc-root .dsc-mode-menu-item:focus-visible { outline: none; }
+/* The menu highlights the whole row; a second focus ring would stack on it.
+   The rule also covers the Agent entry, which renders outside the Chat root. */
+.dsc-mode-menu-item:focus-visible { outline: none; }
 .dsc-mode-menu-copy {
   display: flex;
   flex-direction: column;
@@ -15065,6 +15221,45 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   display: inline-flex;
   align-items: center;
   color: var(--dsc-link);
+}
+/* Agent brand: the native deepseek HARNESS artwork plus an independent
+   dropdown arrow. The native row is a New Session button on Windows/Web and a
+   window-drag region on macOS, so the arrow opts out of both and stops its
+   events from reaching the button; the menu itself is fixed beside the row. */
+.dsc-harness-wordmark { display: block; flex: none; }
+.dsc-agent-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: inherit;
+}
+.dsc-agent-brand svg { display: block; flex: none; }
+.dsc-agent-brand-trigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, #8a8f99);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.dsc-agent-brand-trigger:hover,
+.dsc-agent-brand-trigger.is-open { color: var(--dsw-alias-label-primary, #16181d); }
+.dsc-agent-brand-trigger:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, #4d6bff);
+  outline-offset: 0;
+}
+.dsc-mode-menu.is-fixed {
+  position: fixed;
+  z-index: 60;
+  -webkit-app-region: no-drag;
 }
 .dsc-sidebar-collapse { flex: none; width: 28px; height: 28px; border-radius: 8px; }
 /* New conversation: native New Session geometry (38px bar, 12px radius,
@@ -17409,6 +17604,18 @@ function apply(ctx) {
     order: 5,
     locale: CHAT_NS,
   }, ChatRoot))
+  // The Agent brand: keep the native name artwork but append the mode arrow.
+  // The fixed-position menu and the stopped events leave New Session and the
+  // macOS drag region untouched.
+  ctx.slots.inject('sidebar.brand.name', () => ctx.slots.register({
+    name: 'sidebar.brand.name',
+    id: 'deepseek-chat-mode:agent-brand',
+    locale: CHAT_NS,
+    // The shipped official name occupies priority 0; the lowest priority
+    // renders, so this entry shadows it and keeps the same artwork plus the
+    // arrow.
+    priority: -1,
+  }, AgentBrandName))
   if (chatStore.state.open) void ensureBoot()
 }
 
@@ -17428,6 +17635,7 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     ChatRoot,
     ModeSwitch,
     ModeMenu,
+    AgentBrandName,
     SettingsDialog,
     MemorySettingsPane,
     MemoryImportDialog,
