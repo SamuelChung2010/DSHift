@@ -7,7 +7,7 @@ import { ArtifactService } from '../lib/artifact/service.js'
 import { buildArtifactPrompt } from '../lib/artifact/prompt.js'
 import {
   documentsRoot, ensureConversationRoot, ensureWorkspace, listDocuments, listUploads, resolveInside,
-  safeFileName, saveUpload,
+  safeFileName, saveUpload, writeMeta,
 } from '../lib/artifact/workspace.js'
 
 async function withTemp(run) {
@@ -45,7 +45,10 @@ function fakeAgent({ events, onCreate, onPrompt, withRegistry = true }) {
     },
     async *follow() {
       yield { type: 'snapshot', header: {}, cursor: 0, records: [], hasMore: false }
-      for (const event of events) yield { type: 'event', event }
+      for (const item of events) {
+        if (item?.frame !== undefined) yield { type: 'assistant-stream', frame: item.frame }
+        else yield { type: 'event', event: item }
+      }
     },
   }
   const presets = { resolve: async id => ({ id }) }
@@ -118,19 +121,29 @@ test('a document task creates a Session, follows it and reports files', async ()
     const taskDir = path.basename(taskRoot)
     const events = [
       event('turn/start', { turn: 1 }),
-      event('tool/call', { turn: 1, step: 1, callId: 'c1', name: 'skill', arguments: '{}' }),
-      event('tool/call', { turn: 1, step: 1, callId: 'c2', name: 'write', arguments: '{}' }),
+      { frame: { type: 'start', attemptId: 'att-1', turn: 1, step: 1 } },
+      { frame: { type: 'chunk', chunk: { type: 'reasoning-delta', index: 0, text: '先规划幻灯片结构。' } } },
+      { frame: { type: 'end' } },
+      event('tool/call', { turn: 1, step: 1, callId: 'c1', name: 'skill', arguments: '{"name":"office-pptx"}' }),
+      event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', isError: false } }),
+      event('tool/call', { turn: 1, step: 1, callId: 'c2', name: 'write', arguments: `{"path":"${taskDir}/files/季度报告.pptx"}` }),
+      event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c2', isError: false } }),
       event('assistant/message', {
         turn: 1,
         step: 1,
         message: { role: 'assistant', content: [{ type: 'text', text: '已生成报告。' }] },
         usage: { inputTokens: 1200, outputTokens: 300 },
       }),
+      event('tool/call', {
+        turn: 1, step: 1, callId: 'c3', name: 'present',
+        arguments: JSON.stringify({ files: [{ path: `${taskDir}/files/季度报告.docx` }] }),
+      }),
       event('deliverables/presented', {
         turn: 1,
         callId: 'c3',
         files: [{ path: `${taskDir}/files/季度报告.docx` }],
       }),
+      event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c3', isError: false } }),
       event('turn/end', { turn: 1, reason: { kind: 'completed' } }),
     ]
     const progress = []
@@ -168,6 +181,10 @@ test('a document task creates a Session, follows it and reports files', async ()
     assert.equal(result.files[0].kind, 'word')
     assert.equal(result.files[0].presented, true)
     assert.ok(result.steps.some(step => step.id === 'skills' && step.state === 'done'))
+    assert.ok(result.timeline.some(entry => entry.kind === 'thinking' && entry.state === 'done' && entry.detail.includes('规划')))
+    assert.ok(result.timeline.some(entry => entry.kind === 'skill' && entry.detail === 'office-pptx' && entry.state === 'done'))
+    assert.ok(result.timeline.some(entry => entry.kind === 'write' && entry.detail.includes('季度报告.pptx')))
+    assert.ok(result.timeline.some(entry => entry.kind === 'deliver' && entry.detail.includes('季度报告.docx')))
     assert.ok(progress.length > 0)
     assert.equal(calls.created, 1)
     assert.equal(calls.prompted, 1)
@@ -216,6 +233,25 @@ test('without a workspace registry the Session still uses the shared root', asyn
     assert.equal(created.workspaceId, undefined)
     assert.equal(created.cwd, documentsRoot(base))
     assert.equal(workspace(), null)
+  })
+})
+
+test('a supplementary requirement steers the running session', async () => {
+  await withTemp(async (base) => {
+    const shared = documentsRoot(base)
+    const { root: taskRoot } = await ensureConversationRoot(shared, 'conversation-steer', '补充')
+    await writeMeta(taskRoot, { sessionId: 'session-steer' })
+    let prompted = null
+    const { ctx } = fakeAgent({
+      events: [],
+      onPrompt: (request) => { prompted = request },
+    })
+    const service = new ArtifactService({ ctx, logger: { warn() {} }, baseDir: base, timeoutMs: 10_000 })
+    const result = await service.steer('conversation-steer', '再加一页预算')
+    assert.equal(result.sessionId, 'session-steer')
+    assert.equal(prompted.mode, 'steer')
+    assert.equal(prompted.sessionId, 'session-steer')
+    assert.equal(prompted.content[0].text, '再加一页预算')
   })
 })
 

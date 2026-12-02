@@ -151,6 +151,12 @@ const chatStore = {
     streaming: null,
     stopping: false,
     sending: false,
+    // Running turns keyed by conversation id (in memory only). `streaming` is
+    // the turn of the conversation currently on screen; a background turn keeps
+    // updating its own message cache here.
+    running: {},
+    // Conversations whose background turn finished while another one was open.
+    unread: {},
     draft: '',
     attachments: [],
     // Composer switches. Document mode is intentionally session-local and off by
@@ -678,7 +684,9 @@ function makeReplyPlaceholder(settings, choice = currentModelChoice()) {
  *   conversation list.
  */
 function chatPageIsBlank(state) {
-  if (state.sending === true || state.streaming !== null) return false
+  // A generation in another conversation is a background task: it must not
+  // hide the shared Chat | Agent switch on a blank page.
+  if (state.streaming !== null) return false
   if (state.messages.length > 0) return false
   if (state.activeId === null) return true
   const summary = state.conversations.find(item => item.id === state.activeId)
@@ -695,10 +703,38 @@ function upsertSummary(summary) {
   chatStore.set({ conversations: sortConversations(next) })
 }
 
-function replaceAssistant(reply) {
-  chatStore.set({
-    messages: chatStore.state.messages.map(message => (message.id === reply.id ? reply : message)),
-  })
+/**
+ * Live turns keyed by conversation id. The store's `streaming` is only the turn
+ * of the conversation on screen; a turn keeps running in this map after the
+ * user switches away, so its events update that conversation's cached branch
+ * instead of the visible one.
+ */
+const conversationTurns = new Map()
+
+function replaceTurnAssistant(turn, reply) {
+  turn.messages = turn.messages.map(message => (message.id === reply.id ? reply : message))
+  if (chatStore.state.activeId === turn.conversationId) chatStore.set({ messages: turn.messages })
+}
+
+function setRunning(conversationId, running) {
+  const current = chatStore.state.running[conversationId] === true
+  if (current === running) return
+  const next = { ...chatStore.state.running }
+  if (running) next[conversationId] = true
+  else delete next[conversationId]
+  chatStore.set({ running: next })
+}
+
+function markUnread(conversationId) {
+  if (chatStore.state.unread[conversationId] === true) return
+  chatStore.set({ unread: { ...chatStore.state.unread, [conversationId]: true } })
+}
+
+function clearUnread(conversationId) {
+  if (chatStore.state.unread[conversationId] !== true) return
+  const next = { ...chatStore.state.unread }
+  delete next[conversationId]
+  chatStore.set({ unread: next })
 }
 
 function patchUserMessage(id, patch) {
@@ -852,39 +888,46 @@ async function ensureBoot(force = false) {
 let conversationLoadSequence = 0
 
 async function loadConversation(id, { quiet = false, focusMessageId = '' } = {}) {
-  if (chatStore.state.streaming !== null) {
-    if (chatStore.state.streaming.conversationId !== id) {
-      chatStore.toast(tr('waitStreaming'), 'warning')
-      return
-    }
-    return
-  }
-  if (sendInFlight) {
-    chatStore.toast(tr('sendingWait'), 'warning')
-    return
-  }
+  // A conversation with a live turn is served from its own cached branch: the
+  // stream keeps updating that cache even while another conversation is open.
+  const turn = conversationTurns.get(id)
   // Keep the text this conversation was leaving behind, then load the target's
   // own draft instead of starting from an empty field.
   stashDraft()
   clearComposer()
   const sequence = ++conversationLoadSequence
-  chatStore.set({ activeId: id, conversationLoading: true, conversationError: '', editingId: null, editDraft: '' })
+  const patch = {
+    activeId: id,
+    conversationLoading: turn === undefined,
+    conversationError: '',
+    editingId: null,
+    editDraft: '',
+    streaming: turn ?? null,
+    stopping: turn?.stopping === true,
+  }
+  if (turn !== undefined) {
+    patch.messages = turn.messages
+    patch.focusMessage = null
+  }
+  chatStore.set(patch)
   restoreDraft(id)
   applyModelConfigFor(id)
   writeStored({ activeId: id })
+  clearUnread(id)
+  if (turn !== undefined) return
   try {
     const body = { action: 'get', id }
     if (typeof focusMessageId === 'string' && focusMessageId !== '') body.focusMessageId = focusMessageId
     const data = await hostJson('/api/deepseek-chat/conversation', body)
     if (sequence !== conversationLoadSequence) return
-    const patch = {
+    const next = {
       messages: withImportedMedia(Array.isArray(data.conversation?.messages) ? data.conversation.messages : []),
       conversationLoading: false,
       conversationError: '',
       focusMessage: body.focusMessageId ? { id: body.focusMessageId, at: Date.now() } : null,
     }
-    if (Array.isArray(data.folders)) patch.folders = data.folders
-    chatStore.set(patch)
+    if (Array.isArray(data.folders)) next.folders = data.folders
+    chatStore.set(next)
   } catch (error) {
     if (sequence !== conversationLoadSequence) return
     const message = error instanceof Error ? error.message : String(error)
@@ -1091,20 +1134,16 @@ function installUploadDiagnostics() {
 }
 
 async function newChat() {
-  if (chatStore.state.streaming !== null) {
-    chatStore.toast(tr('waitStreaming'), 'warning')
-    return
-  }
-  if (sendInFlight) {
-    chatStore.toast(tr('sendingWait'), 'warning')
-    return
-  }
   stashDraft()
   clearComposer()
   conversationLoadSequence += 1
   chatStore.set({
     activeId: null,
     messages: [],
+    // The previous conversation's turn keeps running in the background; only
+    // the visible streaming state belongs to the blank page now.
+    streaming: null,
+    stopping: false,
     conversationLoading: false,
     conversationError: '',
     renamingId: null,
@@ -1706,6 +1745,36 @@ async function downloadArtifact(file, conversationId) {
   }
 }
 
+/** Answer one pending Documents approval; the Host turn continues with it. */
+async function answerArtifactApproval(conversationId, key, outcome) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  await hostJson('/api/deepseek-chat/artifact/approval', { conversationId: id, key, outcome })
+  // Clear the card immediately; the Host's next progress frame confirms it.
+  const clear = (message) => {
+    if (!Array.isArray(message?.blocks)) return message
+    let changed = false
+    const blocks = message.blocks.map((block) => {
+      if (block?.type !== 'artifact' || block?.approval?.key !== key) return block
+      changed = true
+      return { ...block, approval: null }
+    })
+    return changed ? { ...message, blocks } : message
+  }
+  const turn = conversationTurns.get(id)
+  if (turn !== undefined) turn.messages = turn.messages.map(clear)
+  if (chatStore.state.activeId === id) {
+    chatStore.set({ messages: chatStore.state.messages.map(clear) })
+  }
+}
+
+/** Send one supplementary requirement into a running Documents turn. */
+async function steerArtifact(conversationId, text) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  await hostJson('/api/deepseek-chat/artifact/steer', { conversationId: id, text })
+}
+
 /* ------------------------------------------------------------------------- */
 /* Model preference                                                          */
 /* ------------------------------------------------------------------------- */
@@ -2161,22 +2230,35 @@ async function runTurnStream({
   conversationId, payload, assistant, initialMessages, userId = null, restorePreStart,
 }) {
   const controller = new AbortController()
-  const holder = { controller, conversationId, assistantId: assistant.id, userId, startedAt: Date.now() }
-  chatStore.set({
+  const turn = {
+    controller,
+    conversationId,
+    assistantId: assistant.id,
+    userId,
+    startedAt: Date.now(),
     messages: initialMessages,
-    streaming: holder,
+    stopping: false,
+  }
+  conversationTurns.set(conversationId, turn)
+  const activeAtStart = chatStore.state.activeId === conversationId
+  chatStore.set({
+    messages: activeAtStart ? initialMessages : chatStore.state.messages,
+    streaming: activeAtStart ? turn : chatStore.state.streaming,
     stopping: false,
     conversationError: '',
   })
+  setRunning(conversationId, true)
+  if (activeAtStart) clearUnread(conversationId)
   markSendInFlight(true)
   let current = assistant
   let started = false
   let finished = false
   const indexes = new Map()
   let frame = 0
+  const isActive = () => chatStore.state.activeId === conversationId
   const flush = () => {
     frame = 0
-    if (!finished) replaceAssistant(current)
+    if (!finished) replaceTurnAssistant(turn, current)
   }
   const schedule = () => {
     if (frame !== 0) return
@@ -2189,16 +2271,24 @@ async function runTurnStream({
     }
     if (!finished) {
       finished = true
-      replaceAssistant(current)
+      replaceTurnAssistant(turn, current)
     }
-    const streaming = chatStore.state.streaming
-    if (streaming !== null && (streaming.assistantId === current.id || streaming.assistantId === assistant.id)) {
+    if (conversationTurns.get(conversationId) === turn) conversationTurns.delete(conversationId)
+    setRunning(conversationId, false)
+    if (isActive()) {
       chatStore.set({ streaming: null, stopping: false })
+    } else {
+      markUnread(conversationId)
     }
   }
   const restore = () => {
-    if (typeof restorePreStart === 'function') restorePreStart()
-    chatStore.set({ streaming: null, stopping: false })
+    // A pre-start failure belongs to the conversation that sent it. If the user
+    // already switched away, never overwrite the newly visible conversation.
+    finished = true
+    if (isActive() && typeof restorePreStart === 'function') restorePreStart()
+    if (conversationTurns.get(conversationId) === turn) conversationTurns.delete(conversationId)
+    setRunning(conversationId, false)
+    if (isActive()) chatStore.set({ streaming: null, stopping: false })
   }
   const applyTitle = (title, titleAuto) => {
     if (typeof title !== 'string' || title === '') return
@@ -2215,14 +2305,15 @@ async function runTurnStream({
             ? item.assistantMessageId
             : current.id
           current = { ...current, id: hostAssistantId }
+          turn.assistantId = hostAssistantId
           let messages
           if (Array.isArray(item.messages) && item.messages.length > 0) {
-            messages = withImportedMedia(withFilePreviews(item.messages, chatStore.state.messages))
+            messages = withImportedMedia(withFilePreviews(item.messages, turn.messages))
           } else {
             // Older Host halves only send the ids; patch the optimistic branch.
             const hostUserId = typeof item.userMessage?.id === 'string' ? item.userMessage.id : null
             const hostFiles = Array.isArray(item.userMessage?.files) ? item.userMessage.files : null
-            messages = chatStore.state.messages.map((message) => {
+            messages = turn.messages.map((message) => {
               if (message.id === assistant.id) return { ...message, id: hostAssistantId }
               if (hostUserId !== null && message.id === userId) {
                 return { ...message, id: hostUserId, ...(hostFiles === null ? {} : { files: hostFiles }) }
@@ -2230,15 +2321,9 @@ async function runTurnStream({
               return message
             })
           }
-          const streaming = chatStore.state.streaming
-          chatStore.set({
-            messages,
-            streaming: streaming === null ? null : {
-              ...streaming,
-              assistantId: hostAssistantId,
-              userId: typeof item.userMessageId === 'string' ? item.userMessageId : streaming.userId,
-            },
-          })
+          turn.messages = messages
+          turn.userId = typeof item.userMessageId === 'string' ? item.userMessageId : turn.userId
+          if (isActive()) chatStore.set({ messages, streaming: turn, stopping: false })
           applyTitle(item.title)
           return
         }
@@ -2281,7 +2366,7 @@ async function runTurnStream({
         }
       },
     })
-    if (chatStore.state.streaming !== null) {
+    if (!finished) {
       current = settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
       finish()
     }
@@ -2598,6 +2683,7 @@ async function continueMessage(message) {
 function stopStreaming() {
   const streaming = chatStore.state.streaming
   if (streaming === null) return
+  streaming.stopping = true
   chatStore.set({ stopping: true })
   try {
     streaming.controller.abort()
@@ -3588,6 +3674,8 @@ const chatActions = {
   closeArtifactPreview,
   openArtifactFile,
   downloadArtifact,
+  answerArtifactApproval,
+  steerArtifact,
   selectModel,
   selectEffort,
   setSendKey,

@@ -550,7 +550,8 @@ const blankChat = {
 }
 const blank = state => captured.chatPageIsBlank({ ...blankChat, ...state })
 if (blank({}) !== true) throw new Error('a new chat must be blank')
-if (blank({ sending: true }) !== false) throw new Error('sending must hide the switch at once')
+if (blank({ sending: true }) !== true) throw new Error('a background turn on a blank page must keep the switch')
+if (blank({ sending: true, streaming: { assistantId: 'a' } }) !== false) throw new Error('the active turn must hide the switch at once')
 if (blank({ messages: [{ id: 'u' }] }) !== false) throw new Error('messages must hide the switch')
 if (blank({ streaming: { assistantId: 'a' } }) !== false) throw new Error('streaming must hide the switch')
 if (blank({ activeId: 'c2', conversations: [{ id: 'c2', messageCount: 0 }] }) !== true) throw new Error('an empty conversation is a blank page')
@@ -1862,6 +1863,11 @@ const artifactBlock = {
   steps: [{ id: 'prepare', state: 'done' }, { id: 'write', state: 'done' }, { id: 'deliver', state: 'done' }],
   files: [{ name: '季度报告.docx', relPath: 'files/季度报告.docx', kind: 'word', bytes: 12000, presented: true }],
   usage: { inputTokens: 1000, outputTokens: 200 },
+  timeline: [
+    { id: 'think-1', kind: 'thinking', state: 'done', detail: '规划季度结构' },
+    { id: 'c1', kind: 'write', state: 'done', detail: 'files/季度报告.docx' },
+  ],
+  approval: null,
   text: '已生成季度报告。',
   error: '',
   notice: '',
@@ -1879,6 +1885,32 @@ if (collectByClass(documentsCardTree, 'dsc-artifact-action').length !== 3) {
 }
 if (!collectionText(documentsCardTree).includes(captured.DICTS.zh.artifactDone)) {
   throw new Error('the card must localize its status')
+}
+if (collectByClass(documentsCardTree, 'dsc-artifact-timeline-toggle').length !== 1) {
+  throw new Error('the card must offer the collapsible execution trail')
+}
+const runningArtifact = {
+  ...artifactBlock,
+  status: 'running',
+  files: [],
+  approval: { key: 'k1', toolName: 'bash', reason: 'run python' },
+}
+render('ArtifactBlock-approval', captured.ArtifactBlock, { artifact: runningArtifact })
+const approvalTree = React.createElement(captured.ArtifactBlock, { artifact: runningArtifact })
+if (collectByClass(approvalTree, 'dsc-artifact-approval').length !== 1) {
+  throw new Error('a pending approval must render its Chat card')
+}
+if (collectByClass(approvalTree, 'dsc-artifact-approval-actions').length !== 1) {
+  throw new Error('the approval card needs its decision buttons')
+}
+const steerTree = React.createElement(captured.ArtifactBlock, {
+  artifact: { ...runningArtifact, approval: null },
+})
+if (collectByClass(steerTree, 'dsc-artifact-steer').length !== 1) {
+  throw new Error('a running task must offer the supplementary-requirement input')
+}
+if (collectByClass(approvalTree, 'dsc-artifact-steer').length !== 0) {
+  throw new Error('the steer input must yield to a pending approval')
 }
 
 captured.chatStore.set({
@@ -1931,5 +1963,77 @@ if (settledArtifact?.status !== 'done' || settledArtifact.files.length !== 1) {
 if (captured.chatStore.state.streaming !== null) throw new Error('a document turn must release the stream')
 captured.chatStore.set({ documents: false })
 console.log('DOCUMENTS_OK')
+
+// ---------------------------------------------------------------------------
+// Background turns: start a Chat turn, leave it for a new chat, let it finish,
+// then confirm the sidebar markers and the restored conversation.
+// ---------------------------------------------------------------------------
+console.log('BACKGROUND_TURN_START')
+let backgroundRun = null
+let backgroundStream = null
+const backgroundEncoder = new TextEncoder()
+context.fetch = async (url) => {
+  const target = String(url)
+  if (target.includes('/api/deepseek-chat/stream')) {
+    return new Response(new ReadableStream({
+      start(controller) {
+        backgroundStream = controller
+        controller.enqueue(backgroundEncoder.encode(`${JSON.stringify({
+          type: 'start', conversationId: 'c1', userMessageId: 'u-bg', assistantMessageId: 'a-bg',
+          title: 'hi', messages: [],
+        })}\n`))
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+  }
+  if (target.includes('/api/deepseek-chat/conversation')) {
+    return new Response(JSON.stringify({
+      conversation: {
+        id: 'c1', title: 'hi', messages: [
+          { id: 'u-bg', role: 'user', content: 'hi', files: [], createdAt: 1 },
+          { id: 'a-bg', role: 'assistant', status: 'done', blocks: [{ type: 'text', text: 'Hello', citations: [] }], createdAt: 2, updatedAt: 2 },
+        ],
+      },
+      folders: [],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  return new Response(JSON.stringify({ error: { message: `unexpected ${target}` } }), { status: 500 })
+}
+captured.chatStore.set({
+  activeId: 'c1', messages: [], draft: 'hi', attachments: [], documents: false,
+  streaming: null, stopping: false, sending: false, running: {}, unread: {}, boot: 'ready',
+  auth: { ready: true, mode: 'auto', source: 'account', accountSignedIn: true, canStoreKey: true },
+  settings: { authMode: 'auto', thinking: false, search: false, systemPrompt: '' },
+})
+backgroundRun = captured.chatActions.sendMessage()
+await wait(20)
+if (captured.chatStore.state.streaming === null) throw new Error('the first send must own the visible turn')
+backgroundStream.enqueue(backgroundEncoder.encode(`${JSON.stringify({
+  type: 'event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+})}\n`))
+backgroundStream.enqueue(backgroundEncoder.encode(`${JSON.stringify({
+  type: 'event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hello' } },
+})}\n`))
+await captured.chatActions.newChat()
+if (captured.chatStore.state.activeId !== null || captured.chatStore.state.messages.length !== 0) {
+  throw new Error('a new chat must leave the generating conversation')
+}
+if (captured.chatStore.state.streaming !== null) throw new Error('a background turn must not own the visible composer')
+if (captured.chatStore.state.running.c1 !== true) throw new Error('the generating conversation needs a running marker')
+backgroundStream.enqueue(backgroundEncoder.encode(`${JSON.stringify({
+  type: 'done',
+  message: {
+    id: 'a-bg', role: 'assistant', status: 'done', createdAt: 2, updatedAt: 2,
+    blocks: [{ type: 'text', text: 'Hello', citations: [] }],
+  },
+  conversation: { id: 'c1', title: 'hi', titleAuto: false, createdAt: 1, updatedAt: 2, messageCount: 2 },
+})}\n`))
+backgroundStream.close()
+await backgroundRun
+if (captured.chatStore.state.running.c1 !== undefined) throw new Error('a finished turn must clear its running marker')
+if (captured.chatStore.state.unread.c1 !== true) throw new Error('a background finish must mark the conversation unread')
+await captured.chatActions.loadConversation('c1')
+if (captured.chatStore.state.unread.c1 === true) throw new Error('opening a conversation must clear its unread marker')
+if (captured.chatStore.state.messages.length !== 2) throw new Error('opening the finished conversation must show its host history')
+console.log('BACKGROUND_TURN_OK')
 
 console.log('SMOKE_OK')

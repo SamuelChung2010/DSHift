@@ -4,14 +4,20 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ChatService } from '../lib/service.js'
+import { pendingApprovalFor, registerArtifactSession } from '../lib/artifact/approval-bus.js'
 
 async function withService(run) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-chat-artifact-route-'))
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = home
   let previewRequest = null
+  const waterfall = new Map()
   const ctx = {
     logger: { warn() {} },
+    on(name, listener, options) {
+      waterfall.set(name, { listener, options })
+      return () => {}
+    },
     get(name) {
       if (name === 'officeKit') {
         return {
@@ -34,7 +40,7 @@ async function withService(run) {
   const service = new ChatService(ctx, {})
   await service.ready()
   try {
-    await run({ service, home, preview: () => previewRequest })
+    await run({ service, home, preview: () => previewRequest, waterfall })
   } finally {
     await service.dispose()
     if (previousHome === undefined) delete process.env.DSH_HOME
@@ -107,5 +113,34 @@ test('document routes copy, serve and preview within the conversation workspace'
     assert.equal(sheet.status, 200)
     assert.equal(preview().extension, 'xlsx')
     assert.equal(preview().pages, undefined)
+  })
+})
+
+test('the Host routes Documents approvals to the Chat card and delegates the rest', async () => {
+  await withService(async ({ service, waterfall }) => {
+    const conversation = await service.store.createConversation()
+    const flow = waterfall.get('approval/request')
+    assert.ok(flow !== undefined)
+    assert.deepEqual(flow.options, { prepend: true })
+    registerArtifactSession('session-approval', conversation.id)
+    const outcome = flow.listener({
+      agent: { id: 'session-approval' },
+      toolName: 'bash',
+      reason: 'run python',
+      signal: new AbortController().signal,
+    }, () => 'unavailable')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const pending = pendingApprovalFor('session-approval')
+    assert.equal(pending.toolName, 'bash')
+    const answered = await service.artifactApproval(new Request('http://localhost/api/deepseek-chat/artifact/approval', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId: conversation.id, key: pending.key, outcome: 'allowed-once' }),
+    }))
+    assert.deepEqual(answered, { answered: true })
+    assert.equal(await outcome, 'allowed-once')
+
+    // An ordinary Session keeps the native waterfall.
+    assert.equal(await flow.listener({ agent: { id: 'other-session' }, toolName: 'bash' }, () => 'unavailable'), 'unavailable')
   })
 })

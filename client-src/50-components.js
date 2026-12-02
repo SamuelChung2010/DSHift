@@ -583,6 +583,135 @@ function ArtifactFileCard({ file, conversationId }) {
 }
 
 /** The document task card: progress rows, the error (if any), then the files. */
+function timelineLabelKey(entry) {
+  if (entry.kind === 'thinking') return 'artifactTimelineThinking'
+  if (entry.kind === 'skill') return 'artifactTimelineSkill'
+  if (entry.kind === 'write') return 'artifactTimelineWrite'
+  if (entry.kind === 'shell') return 'artifactTimelineShell'
+  if (entry.kind === 'convert') return 'artifactTimelineConvert'
+  if (entry.kind === 'render') return 'artifactTimelineRender'
+  if (entry.kind === 'deliver') return 'artifactTimelineDeliver'
+  if (entry.kind === 'approve') return 'artifactTimelineApprove'
+  return 'artifactTimelineTool'
+}
+
+/**
+ * The Agent's real execution trail, folded from the Session events the Host
+ * followed. Collapsed it keeps one latest line; expanded it lists the actual
+ * thinking and tool calls without raw arguments or tool output.
+ */
+function ArtifactTimeline({ entries }) {
+  const t = useT()
+  const [open, setOpen] = React.useState(false)
+  if (!Array.isArray(entries) || entries.length === 0) return null
+  const latest = entries[entries.length - 1]
+  const labelOf = entry => t(timelineLabelKey(entry))
+  const latestText = entry => `${labelOf(entry)}${entry.detail ? ` · ${entry.detail}` : ''}`
+  return h('div', { className: 'dsc-artifact-timeline' },
+    h('button', {
+      type: 'button',
+      className: cx('dsc-artifact-timeline-toggle', open && 'is-open'),
+      'aria-expanded': open,
+      onClick: () => setOpen(value => !value),
+    },
+      h(Icon, { name: open ? 'chevronDown' : 'chevronRight', size: 13 }),
+      h('span', { className: 'dsc-artifact-timeline-title' }, t('artifactTimeline', { count: entries.length })),
+      h('span', { className: 'dsc-artifact-timeline-latest', title: latestText(latest) }, latestText(latest)),
+      latest.state === 'active' ? h(Spinner, { size: 11 }) : null,
+    ),
+    open
+      ? h('div', { className: 'dsc-artifact-timeline-list' }, entries.map(entry => (
+          h('div', {
+            key: entry.id,
+            className: cx('dsc-artifact-timeline-row', `is-${entry.state ?? 'pending'}`),
+          },
+            entry.state === 'active'
+              ? h(Spinner, { size: 11 })
+              : entry.state === 'error'
+                ? h(Icon, { name: 'warning', size: 12 })
+                : h('span', { className: 'dsc-artifact-timeline-dot' }),
+            h('span', { className: 'dsc-artifact-timeline-label' }, labelOf(entry)),
+            entry.detail ? h('span', { className: 'dsc-artifact-timeline-detail', title: entry.detail }, entry.detail) : null,
+          )
+        )))
+      : null,
+  )
+}
+
+function ArtifactApproval({ approval, conversationId }) {
+  const t = useT()
+  const [busy, setBusy] = React.useState('')
+  if (approval === null || approval === undefined) return null
+  const answer = async (outcome) => {
+    setBusy(outcome)
+    try {
+      await chatActions.answerArtifactApproval(conversationId, approval.key, outcome)
+    } catch (error) {
+      chatStore.toast(
+        t('artifactApprovalFailed', { message: error instanceof Error ? error.message : String(error) }),
+        'error',
+      )
+    } finally {
+      setBusy('')
+    }
+  }
+  return h('div', { className: 'dsc-artifact-approval', role: 'group' },
+    h('span', { className: 'dsc-artifact-approval-icon' }, h(Icon, { name: 'warning', size: 15 })),
+    h('span', { className: 'dsc-artifact-approval-copy' },
+      h('span', { className: 'dsc-artifact-approval-title' },
+        t('artifactApprovalNeeded', { tool: approval.toolName || 'tool' })),
+      approval.reason ? h('span', { className: 'dsc-artifact-approval-reason' }, approval.reason) : null,
+    ),
+    h('span', { className: 'dsc-artifact-approval-actions' },
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action', disabled: busy !== '',
+        onClick: () => { void answer('rejected') },
+      }, busy === 'rejected' ? t('saving') : t('artifactReject')),
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action is-primary', disabled: busy !== '',
+        onClick: () => { void answer('allowed-once') },
+      }, busy === 'allowed-once' ? t('saving') : t('artifactAllow')),
+    ),
+  )
+}
+
+function ArtifactSteer({ conversationId }) {
+  const t = useT()
+  const [text, setText] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const send = async (event) => {
+    event.preventDefault()
+    const value = text.trim()
+    if (value === '' || busy) return
+    setBusy(true)
+    try {
+      await chatActions.steerArtifact(conversationId, value)
+      setText('')
+    } catch (error) {
+      chatStore.toast(
+        t('artifactSteerFailed', { message: error instanceof Error ? error.message : String(error) }),
+        'error',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return h('form', { className: 'dsc-artifact-steer', onSubmit: send },
+    h('input', {
+      className: 'dsc-artifact-steer-input',
+      value: text,
+      placeholder: t('artifactSteerPlaceholder'),
+      'aria-label': t('artifactSteerPlaceholder'),
+      onChange: event => setText(event.target.value),
+    }),
+    h('button', {
+      type: 'submit',
+      className: 'dsc-artifact-action',
+      disabled: busy || text.trim() === '',
+    }, busy ? t('saving') : t('artifactSteerSend')),
+  )
+}
+
 function ArtifactBlock({ artifact }) {
   const t = useT()
   const status = artifact.status ?? 'running'
@@ -599,6 +728,13 @@ function ArtifactBlock({ artifact }) {
       ? h('div', { className: 'dsc-artifact-steps' }, artifact.steps.map(step => (
           h(ArtifactStep, { key: step.id, step })
         )))
+      : null,
+    h(ArtifactTimeline, { entries: artifact.timeline }),
+    artifact.status === 'running'
+      ? h(ArtifactApproval, { approval: artifact.approval, conversationId })
+      : null,
+    artifact.status === 'running' && !artifact.approval
+      ? h(ArtifactSteer, { conversationId })
       : null,
     Array.isArray(artifact.files) && artifact.files.length > 0
       ? h('div', { className: 'dsc-artifact-files' }, artifact.files.map(file => (
@@ -1011,6 +1147,7 @@ function Composer() {
   const attachments = useChat(state => state.attachments)
   const streaming = useChat(state => state.streaming)
   const stopping = useChat(state => state.stopping)
+  const sending = useChat(state => state.sending)
   const auth = useChat(state => state.auth)
   const sendKey = useChat(state => state.sendKey)
   const documents = useChat(state => state.documents)
@@ -1050,9 +1187,16 @@ function Composer() {
   }, [focusRequest])
   React.useEffect(() => chatActions.registerFilePicker('composer', fileRef.current), [])
   const isStreaming = streaming !== null
-  const canSend = draft.trim() !== '' || attachments.some(item => item.status === 'ready')
+  // A turn running in another conversation keeps the composer usable for
+  // reading/switching, but one Chat generation at a time is still the contract.
+  const background = sending && !isStreaming
+  const canSend = !background && (draft.trim() !== '' || attachments.some(item => item.status === 'ready'))
   const handleSend = () => {
     if (isStreaming) return
+    if (background) {
+      chatStore.toast(t('backgroundGenerating'), 'warning')
+      return
+    }
     if (!auth?.ready) {
       chatStore.set({ settingsOpen: true })
       return
@@ -1134,6 +1278,12 @@ function Composer() {
               }, t('switchModel')),
             )
           : null,
+        background
+          ? h('div', { className: 'dsc-composer-background' },
+              h(Spinner, { size: 12 }),
+              h('span', null, t('backgroundGenerating')),
+            )
+          : null,
       ),
       h('div', { className: 'dsc-composer-bar' },
         h('div', { className: 'dsc-composer-left' },
@@ -1197,7 +1347,7 @@ function menuPoint(event) {
   return { x, y }
 }
 
-function ConversationItem({ conversation, active, renaming, onOpen, onRename, onMenu }) {
+function ConversationItem({ conversation, active, renaming, onOpen, onRename, onMenu, running = false, unread = false }) {
   const t = useT()
   const [value, setValue] = React.useState(conversation.title || '')
   const inputRef = React.useRef(null)
@@ -1258,6 +1408,12 @@ function ConversationItem({ conversation, active, renaming, onOpen, onRename, on
         ? h('span', { className: 'dsc-chat-item-pin', 'aria-hidden': 'true' }, h(Icon, { name: 'pin', size: 11 }))
         : null,
       h('span', { className: 'dsc-chat-item-title' }, title),
+      running
+        ? h('span', { className: 'dsc-chat-item-running', title: t('chatRunning'), 'aria-label': t('chatRunning') },
+            h(Spinner, { size: 11 }))
+        : unread
+          ? h('span', { className: 'dsc-chat-item-unread', title: t('chatUnread'), 'aria-label': t('chatUnread') })
+          : null,
       h('span', { className: 'dsc-chat-item-time' }, relativeTime(conversation.updatedAt, t)),
     ),
     h('button', {
@@ -1712,6 +1868,8 @@ function Sidebar() {
   const activeId = useChat(state => state.activeId)
   const renamingId = useChat(state => state.renamingId)
   const auth = useChat(state => state.auth)
+  const running = useChat(state => state.running)
+  const unread = useChat(state => state.unread)
   const [query, setQuery] = React.useState('')
   const [search, setSearch] = React.useState({ query: '', pending: false, results: [], error: '' })
   const searchSequence = React.useRef(0)
@@ -1770,10 +1928,6 @@ function Sidebar() {
       closeOnMobile()
       return
     }
-    if (chatStore.state.streaming !== null) {
-      chatStore.toast(t('waitStreaming'), 'warning')
-      return
-    }
     void chatActions.loadConversation(id)
     closeOnMobile()
   }
@@ -1782,6 +1936,8 @@ function Sidebar() {
     conversation,
     active: conversation.id === activeId,
     renaming: renamingId === conversation.id,
+    running: running[conversation.id] === true,
+    unread: unread[conversation.id] === true,
     onOpen: () => select(conversation.id),
     onRename: (value) => {
       if (value.trim() === conversation.title) {

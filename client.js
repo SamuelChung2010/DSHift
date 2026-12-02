@@ -44,6 +44,9 @@ const DICT_ZH = {
   composerPlaceholder: '给 DeepSeek 发送消息',
   send: '发送',
   stop: '停止生成',
+  chatRunning: '正在生成',
+  chatUnread: '有新内容',
+  backgroundGenerating: '另一个会话正在生成，完成后可继续发送',
   deepThink: '深度思考',
   webSearch: '联网搜索',
   disclaimer: '内容由 AI 生成，请仔细甄别',
@@ -329,6 +332,23 @@ const DICT_ZH = {
   artifactStepCheck: '检查版式',
   artifactStepDeliver: '整理交付',
   artifactStepApprove: '等待授权',
+  artifactTimeline: '执行过程 · {count}',
+  artifactTimelineThinking: '思考',
+  artifactTimelineSkill: '加载文档能力',
+  artifactTimelineWrite: '编写文档',
+  artifactTimelineShell: '运行命令',
+  artifactTimelineConvert: '转换格式',
+  artifactTimelineRender: '检查版式',
+  artifactTimelineDeliver: '整理交付',
+  artifactTimelineTool: '工具调用',
+  artifactTimelineApprove: '等待授权',
+  artifactApprovalNeeded: '需要授权：{tool}',
+  artifactAllow: '允许一次',
+  artifactReject: '拒绝',
+  artifactApprovalFailed: '提交授权失败：{message}',
+  artifactSteerPlaceholder: '补充要求（发送给正在运行的文档 Agent）',
+  artifactSteerSend: '发送',
+  artifactSteerFailed: '发送补充要求失败：{message}',
   artifactTokens: '约 {tokens} tokens',
   artifactPreview: '预览',
   artifactOpen: '打开',
@@ -612,6 +632,9 @@ const DICT_EN = {
   composerPlaceholder: 'Message DeepSeek',
   send: 'Send',
   stop: 'Stop generating',
+  chatRunning: 'Generating',
+  chatUnread: 'New activity',
+  backgroundGenerating: 'Another conversation is generating; you can send when it finishes.',
   deepThink: 'Deep thinking',
   webSearch: 'Web search',
   disclaimer: 'AI-generated content may be inaccurate. Please verify.',
@@ -895,6 +918,23 @@ const DICT_EN = {
   artifactStepCheck: 'Checking layout',
   artifactStepDeliver: 'Delivering',
   artifactStepApprove: 'Waiting for approval',
+  artifactTimeline: 'Activity · {count}',
+  artifactTimelineThinking: 'Thinking',
+  artifactTimelineSkill: 'Loading document skills',
+  artifactTimelineWrite: 'Writing',
+  artifactTimelineShell: 'Running command',
+  artifactTimelineConvert: 'Converting',
+  artifactTimelineRender: 'Checking layout',
+  artifactTimelineDeliver: 'Delivering',
+  artifactTimelineTool: 'Tool call',
+  artifactTimelineApprove: 'Waiting for approval',
+  artifactApprovalNeeded: 'Approval needed: {tool}',
+  artifactAllow: 'Allow once',
+  artifactReject: 'Reject',
+  artifactApprovalFailed: 'Could not submit the approval: {message}',
+  artifactSteerPlaceholder: 'Extra requirement for the running document agent',
+  artifactSteerSend: 'Send',
+  artifactSteerFailed: 'Could not send the extra requirement: {message}',
   artifactTokens: '~{tokens} tokens',
   artifactPreview: 'Preview',
   artifactOpen: 'Open',
@@ -1296,6 +1336,12 @@ const chatStore = {
     streaming: null,
     stopping: false,
     sending: false,
+    // Running turns keyed by conversation id (in memory only). `streaming` is
+    // the turn of the conversation currently on screen; a background turn keeps
+    // updating its own message cache here.
+    running: {},
+    // Conversations whose background turn finished while another one was open.
+    unread: {},
     draft: '',
     attachments: [],
     // Composer switches. Document mode is intentionally session-local and off by
@@ -1823,7 +1869,9 @@ function makeReplyPlaceholder(settings, choice = currentModelChoice()) {
  *   conversation list.
  */
 function chatPageIsBlank(state) {
-  if (state.sending === true || state.streaming !== null) return false
+  // A generation in another conversation is a background task: it must not
+  // hide the shared Chat | Agent switch on a blank page.
+  if (state.streaming !== null) return false
   if (state.messages.length > 0) return false
   if (state.activeId === null) return true
   const summary = state.conversations.find(item => item.id === state.activeId)
@@ -1840,10 +1888,38 @@ function upsertSummary(summary) {
   chatStore.set({ conversations: sortConversations(next) })
 }
 
-function replaceAssistant(reply) {
-  chatStore.set({
-    messages: chatStore.state.messages.map(message => (message.id === reply.id ? reply : message)),
-  })
+/**
+ * Live turns keyed by conversation id. The store's `streaming` is only the turn
+ * of the conversation on screen; a turn keeps running in this map after the
+ * user switches away, so its events update that conversation's cached branch
+ * instead of the visible one.
+ */
+const conversationTurns = new Map()
+
+function replaceTurnAssistant(turn, reply) {
+  turn.messages = turn.messages.map(message => (message.id === reply.id ? reply : message))
+  if (chatStore.state.activeId === turn.conversationId) chatStore.set({ messages: turn.messages })
+}
+
+function setRunning(conversationId, running) {
+  const current = chatStore.state.running[conversationId] === true
+  if (current === running) return
+  const next = { ...chatStore.state.running }
+  if (running) next[conversationId] = true
+  else delete next[conversationId]
+  chatStore.set({ running: next })
+}
+
+function markUnread(conversationId) {
+  if (chatStore.state.unread[conversationId] === true) return
+  chatStore.set({ unread: { ...chatStore.state.unread, [conversationId]: true } })
+}
+
+function clearUnread(conversationId) {
+  if (chatStore.state.unread[conversationId] !== true) return
+  const next = { ...chatStore.state.unread }
+  delete next[conversationId]
+  chatStore.set({ unread: next })
 }
 
 function patchUserMessage(id, patch) {
@@ -1997,39 +2073,46 @@ async function ensureBoot(force = false) {
 let conversationLoadSequence = 0
 
 async function loadConversation(id, { quiet = false, focusMessageId = '' } = {}) {
-  if (chatStore.state.streaming !== null) {
-    if (chatStore.state.streaming.conversationId !== id) {
-      chatStore.toast(tr('waitStreaming'), 'warning')
-      return
-    }
-    return
-  }
-  if (sendInFlight) {
-    chatStore.toast(tr('sendingWait'), 'warning')
-    return
-  }
+  // A conversation with a live turn is served from its own cached branch: the
+  // stream keeps updating that cache even while another conversation is open.
+  const turn = conversationTurns.get(id)
   // Keep the text this conversation was leaving behind, then load the target's
   // own draft instead of starting from an empty field.
   stashDraft()
   clearComposer()
   const sequence = ++conversationLoadSequence
-  chatStore.set({ activeId: id, conversationLoading: true, conversationError: '', editingId: null, editDraft: '' })
+  const patch = {
+    activeId: id,
+    conversationLoading: turn === undefined,
+    conversationError: '',
+    editingId: null,
+    editDraft: '',
+    streaming: turn ?? null,
+    stopping: turn?.stopping === true,
+  }
+  if (turn !== undefined) {
+    patch.messages = turn.messages
+    patch.focusMessage = null
+  }
+  chatStore.set(patch)
   restoreDraft(id)
   applyModelConfigFor(id)
   writeStored({ activeId: id })
+  clearUnread(id)
+  if (turn !== undefined) return
   try {
     const body = { action: 'get', id }
     if (typeof focusMessageId === 'string' && focusMessageId !== '') body.focusMessageId = focusMessageId
     const data = await hostJson('/api/deepseek-chat/conversation', body)
     if (sequence !== conversationLoadSequence) return
-    const patch = {
+    const next = {
       messages: withImportedMedia(Array.isArray(data.conversation?.messages) ? data.conversation.messages : []),
       conversationLoading: false,
       conversationError: '',
       focusMessage: body.focusMessageId ? { id: body.focusMessageId, at: Date.now() } : null,
     }
-    if (Array.isArray(data.folders)) patch.folders = data.folders
-    chatStore.set(patch)
+    if (Array.isArray(data.folders)) next.folders = data.folders
+    chatStore.set(next)
   } catch (error) {
     if (sequence !== conversationLoadSequence) return
     const message = error instanceof Error ? error.message : String(error)
@@ -2236,20 +2319,16 @@ function installUploadDiagnostics() {
 }
 
 async function newChat() {
-  if (chatStore.state.streaming !== null) {
-    chatStore.toast(tr('waitStreaming'), 'warning')
-    return
-  }
-  if (sendInFlight) {
-    chatStore.toast(tr('sendingWait'), 'warning')
-    return
-  }
   stashDraft()
   clearComposer()
   conversationLoadSequence += 1
   chatStore.set({
     activeId: null,
     messages: [],
+    // The previous conversation's turn keeps running in the background; only
+    // the visible streaming state belongs to the blank page now.
+    streaming: null,
+    stopping: false,
     conversationLoading: false,
     conversationError: '',
     renamingId: null,
@@ -2851,6 +2930,36 @@ async function downloadArtifact(file, conversationId) {
   }
 }
 
+/** Answer one pending Documents approval; the Host turn continues with it. */
+async function answerArtifactApproval(conversationId, key, outcome) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  await hostJson('/api/deepseek-chat/artifact/approval', { conversationId: id, key, outcome })
+  // Clear the card immediately; the Host's next progress frame confirms it.
+  const clear = (message) => {
+    if (!Array.isArray(message?.blocks)) return message
+    let changed = false
+    const blocks = message.blocks.map((block) => {
+      if (block?.type !== 'artifact' || block?.approval?.key !== key) return block
+      changed = true
+      return { ...block, approval: null }
+    })
+    return changed ? { ...message, blocks } : message
+  }
+  const turn = conversationTurns.get(id)
+  if (turn !== undefined) turn.messages = turn.messages.map(clear)
+  if (chatStore.state.activeId === id) {
+    chatStore.set({ messages: chatStore.state.messages.map(clear) })
+  }
+}
+
+/** Send one supplementary requirement into a running Documents turn. */
+async function steerArtifact(conversationId, text) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  await hostJson('/api/deepseek-chat/artifact/steer', { conversationId: id, text })
+}
+
 /* ------------------------------------------------------------------------- */
 /* Model preference                                                          */
 /* ------------------------------------------------------------------------- */
@@ -3306,22 +3415,35 @@ async function runTurnStream({
   conversationId, payload, assistant, initialMessages, userId = null, restorePreStart,
 }) {
   const controller = new AbortController()
-  const holder = { controller, conversationId, assistantId: assistant.id, userId, startedAt: Date.now() }
-  chatStore.set({
+  const turn = {
+    controller,
+    conversationId,
+    assistantId: assistant.id,
+    userId,
+    startedAt: Date.now(),
     messages: initialMessages,
-    streaming: holder,
+    stopping: false,
+  }
+  conversationTurns.set(conversationId, turn)
+  const activeAtStart = chatStore.state.activeId === conversationId
+  chatStore.set({
+    messages: activeAtStart ? initialMessages : chatStore.state.messages,
+    streaming: activeAtStart ? turn : chatStore.state.streaming,
     stopping: false,
     conversationError: '',
   })
+  setRunning(conversationId, true)
+  if (activeAtStart) clearUnread(conversationId)
   markSendInFlight(true)
   let current = assistant
   let started = false
   let finished = false
   const indexes = new Map()
   let frame = 0
+  const isActive = () => chatStore.state.activeId === conversationId
   const flush = () => {
     frame = 0
-    if (!finished) replaceAssistant(current)
+    if (!finished) replaceTurnAssistant(turn, current)
   }
   const schedule = () => {
     if (frame !== 0) return
@@ -3334,16 +3456,24 @@ async function runTurnStream({
     }
     if (!finished) {
       finished = true
-      replaceAssistant(current)
+      replaceTurnAssistant(turn, current)
     }
-    const streaming = chatStore.state.streaming
-    if (streaming !== null && (streaming.assistantId === current.id || streaming.assistantId === assistant.id)) {
+    if (conversationTurns.get(conversationId) === turn) conversationTurns.delete(conversationId)
+    setRunning(conversationId, false)
+    if (isActive()) {
       chatStore.set({ streaming: null, stopping: false })
+    } else {
+      markUnread(conversationId)
     }
   }
   const restore = () => {
-    if (typeof restorePreStart === 'function') restorePreStart()
-    chatStore.set({ streaming: null, stopping: false })
+    // A pre-start failure belongs to the conversation that sent it. If the user
+    // already switched away, never overwrite the newly visible conversation.
+    finished = true
+    if (isActive() && typeof restorePreStart === 'function') restorePreStart()
+    if (conversationTurns.get(conversationId) === turn) conversationTurns.delete(conversationId)
+    setRunning(conversationId, false)
+    if (isActive()) chatStore.set({ streaming: null, stopping: false })
   }
   const applyTitle = (title, titleAuto) => {
     if (typeof title !== 'string' || title === '') return
@@ -3360,14 +3490,15 @@ async function runTurnStream({
             ? item.assistantMessageId
             : current.id
           current = { ...current, id: hostAssistantId }
+          turn.assistantId = hostAssistantId
           let messages
           if (Array.isArray(item.messages) && item.messages.length > 0) {
-            messages = withImportedMedia(withFilePreviews(item.messages, chatStore.state.messages))
+            messages = withImportedMedia(withFilePreviews(item.messages, turn.messages))
           } else {
             // Older Host halves only send the ids; patch the optimistic branch.
             const hostUserId = typeof item.userMessage?.id === 'string' ? item.userMessage.id : null
             const hostFiles = Array.isArray(item.userMessage?.files) ? item.userMessage.files : null
-            messages = chatStore.state.messages.map((message) => {
+            messages = turn.messages.map((message) => {
               if (message.id === assistant.id) return { ...message, id: hostAssistantId }
               if (hostUserId !== null && message.id === userId) {
                 return { ...message, id: hostUserId, ...(hostFiles === null ? {} : { files: hostFiles }) }
@@ -3375,15 +3506,9 @@ async function runTurnStream({
               return message
             })
           }
-          const streaming = chatStore.state.streaming
-          chatStore.set({
-            messages,
-            streaming: streaming === null ? null : {
-              ...streaming,
-              assistantId: hostAssistantId,
-              userId: typeof item.userMessageId === 'string' ? item.userMessageId : streaming.userId,
-            },
-          })
+          turn.messages = messages
+          turn.userId = typeof item.userMessageId === 'string' ? item.userMessageId : turn.userId
+          if (isActive()) chatStore.set({ messages, streaming: turn, stopping: false })
           applyTitle(item.title)
           return
         }
@@ -3426,7 +3551,7 @@ async function runTurnStream({
         }
       },
     })
-    if (chatStore.state.streaming !== null) {
+    if (!finished) {
       current = settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
       finish()
     }
@@ -3743,6 +3868,7 @@ async function continueMessage(message) {
 function stopStreaming() {
   const streaming = chatStore.state.streaming
   if (streaming === null) return
+  streaming.stopping = true
   chatStore.set({ stopping: true })
   try {
     streaming.controller.abort()
@@ -4733,6 +4859,8 @@ const chatActions = {
   closeArtifactPreview,
   openArtifactFile,
   downloadArtifact,
+  answerArtifactApproval,
+  steerArtifact,
   selectModel,
   selectEffort,
   setSendKey,
@@ -10587,6 +10715,135 @@ function ArtifactFileCard({ file, conversationId }) {
 }
 
 /** The document task card: progress rows, the error (if any), then the files. */
+function timelineLabelKey(entry) {
+  if (entry.kind === 'thinking') return 'artifactTimelineThinking'
+  if (entry.kind === 'skill') return 'artifactTimelineSkill'
+  if (entry.kind === 'write') return 'artifactTimelineWrite'
+  if (entry.kind === 'shell') return 'artifactTimelineShell'
+  if (entry.kind === 'convert') return 'artifactTimelineConvert'
+  if (entry.kind === 'render') return 'artifactTimelineRender'
+  if (entry.kind === 'deliver') return 'artifactTimelineDeliver'
+  if (entry.kind === 'approve') return 'artifactTimelineApprove'
+  return 'artifactTimelineTool'
+}
+
+/**
+ * The Agent's real execution trail, folded from the Session events the Host
+ * followed. Collapsed it keeps one latest line; expanded it lists the actual
+ * thinking and tool calls without raw arguments or tool output.
+ */
+function ArtifactTimeline({ entries }) {
+  const t = useT()
+  const [open, setOpen] = React.useState(false)
+  if (!Array.isArray(entries) || entries.length === 0) return null
+  const latest = entries[entries.length - 1]
+  const labelOf = entry => t(timelineLabelKey(entry))
+  const latestText = entry => `${labelOf(entry)}${entry.detail ? ` · ${entry.detail}` : ''}`
+  return h('div', { className: 'dsc-artifact-timeline' },
+    h('button', {
+      type: 'button',
+      className: cx('dsc-artifact-timeline-toggle', open && 'is-open'),
+      'aria-expanded': open,
+      onClick: () => setOpen(value => !value),
+    },
+      h(Icon, { name: open ? 'chevronDown' : 'chevronRight', size: 13 }),
+      h('span', { className: 'dsc-artifact-timeline-title' }, t('artifactTimeline', { count: entries.length })),
+      h('span', { className: 'dsc-artifact-timeline-latest', title: latestText(latest) }, latestText(latest)),
+      latest.state === 'active' ? h(Spinner, { size: 11 }) : null,
+    ),
+    open
+      ? h('div', { className: 'dsc-artifact-timeline-list' }, entries.map(entry => (
+          h('div', {
+            key: entry.id,
+            className: cx('dsc-artifact-timeline-row', `is-${entry.state ?? 'pending'}`),
+          },
+            entry.state === 'active'
+              ? h(Spinner, { size: 11 })
+              : entry.state === 'error'
+                ? h(Icon, { name: 'warning', size: 12 })
+                : h('span', { className: 'dsc-artifact-timeline-dot' }),
+            h('span', { className: 'dsc-artifact-timeline-label' }, labelOf(entry)),
+            entry.detail ? h('span', { className: 'dsc-artifact-timeline-detail', title: entry.detail }, entry.detail) : null,
+          )
+        )))
+      : null,
+  )
+}
+
+function ArtifactApproval({ approval, conversationId }) {
+  const t = useT()
+  const [busy, setBusy] = React.useState('')
+  if (approval === null || approval === undefined) return null
+  const answer = async (outcome) => {
+    setBusy(outcome)
+    try {
+      await chatActions.answerArtifactApproval(conversationId, approval.key, outcome)
+    } catch (error) {
+      chatStore.toast(
+        t('artifactApprovalFailed', { message: error instanceof Error ? error.message : String(error) }),
+        'error',
+      )
+    } finally {
+      setBusy('')
+    }
+  }
+  return h('div', { className: 'dsc-artifact-approval', role: 'group' },
+    h('span', { className: 'dsc-artifact-approval-icon' }, h(Icon, { name: 'warning', size: 15 })),
+    h('span', { className: 'dsc-artifact-approval-copy' },
+      h('span', { className: 'dsc-artifact-approval-title' },
+        t('artifactApprovalNeeded', { tool: approval.toolName || 'tool' })),
+      approval.reason ? h('span', { className: 'dsc-artifact-approval-reason' }, approval.reason) : null,
+    ),
+    h('span', { className: 'dsc-artifact-approval-actions' },
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action', disabled: busy !== '',
+        onClick: () => { void answer('rejected') },
+      }, busy === 'rejected' ? t('saving') : t('artifactReject')),
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action is-primary', disabled: busy !== '',
+        onClick: () => { void answer('allowed-once') },
+      }, busy === 'allowed-once' ? t('saving') : t('artifactAllow')),
+    ),
+  )
+}
+
+function ArtifactSteer({ conversationId }) {
+  const t = useT()
+  const [text, setText] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const send = async (event) => {
+    event.preventDefault()
+    const value = text.trim()
+    if (value === '' || busy) return
+    setBusy(true)
+    try {
+      await chatActions.steerArtifact(conversationId, value)
+      setText('')
+    } catch (error) {
+      chatStore.toast(
+        t('artifactSteerFailed', { message: error instanceof Error ? error.message : String(error) }),
+        'error',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return h('form', { className: 'dsc-artifact-steer', onSubmit: send },
+    h('input', {
+      className: 'dsc-artifact-steer-input',
+      value: text,
+      placeholder: t('artifactSteerPlaceholder'),
+      'aria-label': t('artifactSteerPlaceholder'),
+      onChange: event => setText(event.target.value),
+    }),
+    h('button', {
+      type: 'submit',
+      className: 'dsc-artifact-action',
+      disabled: busy || text.trim() === '',
+    }, busy ? t('saving') : t('artifactSteerSend')),
+  )
+}
+
 function ArtifactBlock({ artifact }) {
   const t = useT()
   const status = artifact.status ?? 'running'
@@ -10603,6 +10860,13 @@ function ArtifactBlock({ artifact }) {
       ? h('div', { className: 'dsc-artifact-steps' }, artifact.steps.map(step => (
           h(ArtifactStep, { key: step.id, step })
         )))
+      : null,
+    h(ArtifactTimeline, { entries: artifact.timeline }),
+    artifact.status === 'running'
+      ? h(ArtifactApproval, { approval: artifact.approval, conversationId })
+      : null,
+    artifact.status === 'running' && !artifact.approval
+      ? h(ArtifactSteer, { conversationId })
       : null,
     Array.isArray(artifact.files) && artifact.files.length > 0
       ? h('div', { className: 'dsc-artifact-files' }, artifact.files.map(file => (
@@ -11015,6 +11279,7 @@ function Composer() {
   const attachments = useChat(state => state.attachments)
   const streaming = useChat(state => state.streaming)
   const stopping = useChat(state => state.stopping)
+  const sending = useChat(state => state.sending)
   const auth = useChat(state => state.auth)
   const sendKey = useChat(state => state.sendKey)
   const documents = useChat(state => state.documents)
@@ -11054,9 +11319,16 @@ function Composer() {
   }, [focusRequest])
   React.useEffect(() => chatActions.registerFilePicker('composer', fileRef.current), [])
   const isStreaming = streaming !== null
-  const canSend = draft.trim() !== '' || attachments.some(item => item.status === 'ready')
+  // A turn running in another conversation keeps the composer usable for
+  // reading/switching, but one Chat generation at a time is still the contract.
+  const background = sending && !isStreaming
+  const canSend = !background && (draft.trim() !== '' || attachments.some(item => item.status === 'ready'))
   const handleSend = () => {
     if (isStreaming) return
+    if (background) {
+      chatStore.toast(t('backgroundGenerating'), 'warning')
+      return
+    }
     if (!auth?.ready) {
       chatStore.set({ settingsOpen: true })
       return
@@ -11138,6 +11410,12 @@ function Composer() {
               }, t('switchModel')),
             )
           : null,
+        background
+          ? h('div', { className: 'dsc-composer-background' },
+              h(Spinner, { size: 12 }),
+              h('span', null, t('backgroundGenerating')),
+            )
+          : null,
       ),
       h('div', { className: 'dsc-composer-bar' },
         h('div', { className: 'dsc-composer-left' },
@@ -11201,7 +11479,7 @@ function menuPoint(event) {
   return { x, y }
 }
 
-function ConversationItem({ conversation, active, renaming, onOpen, onRename, onMenu }) {
+function ConversationItem({ conversation, active, renaming, onOpen, onRename, onMenu, running = false, unread = false }) {
   const t = useT()
   const [value, setValue] = React.useState(conversation.title || '')
   const inputRef = React.useRef(null)
@@ -11262,6 +11540,12 @@ function ConversationItem({ conversation, active, renaming, onOpen, onRename, on
         ? h('span', { className: 'dsc-chat-item-pin', 'aria-hidden': 'true' }, h(Icon, { name: 'pin', size: 11 }))
         : null,
       h('span', { className: 'dsc-chat-item-title' }, title),
+      running
+        ? h('span', { className: 'dsc-chat-item-running', title: t('chatRunning'), 'aria-label': t('chatRunning') },
+            h(Spinner, { size: 11 }))
+        : unread
+          ? h('span', { className: 'dsc-chat-item-unread', title: t('chatUnread'), 'aria-label': t('chatUnread') })
+          : null,
       h('span', { className: 'dsc-chat-item-time' }, relativeTime(conversation.updatedAt, t)),
     ),
     h('button', {
@@ -11716,6 +12000,8 @@ function Sidebar() {
   const activeId = useChat(state => state.activeId)
   const renamingId = useChat(state => state.renamingId)
   const auth = useChat(state => state.auth)
+  const running = useChat(state => state.running)
+  const unread = useChat(state => state.unread)
   const [query, setQuery] = React.useState('')
   const [search, setSearch] = React.useState({ query: '', pending: false, results: [], error: '' })
   const searchSequence = React.useRef(0)
@@ -11774,10 +12060,6 @@ function Sidebar() {
       closeOnMobile()
       return
     }
-    if (chatStore.state.streaming !== null) {
-      chatStore.toast(t('waitStreaming'), 'warning')
-      return
-    }
     void chatActions.loadConversation(id)
     closeOnMobile()
   }
@@ -11786,6 +12068,8 @@ function Sidebar() {
     conversation,
     active: conversation.id === activeId,
     renaming: renamingId === conversation.id,
+    running: running[conversation.id] === true,
+    unread: unread[conversation.id] === true,
     onOpen: () => select(conversation.id),
     onRename: (value) => {
       if (value.trim() === conversation.title) {
@@ -15936,6 +16220,8 @@ html[data-platform='darwin'] .dsc-sidebar-brand button { -webkit-app-region: no-
   font-weight: 450;
 }
 .dsc-chat-item.is-active .dsc-chat-item-title { font-weight: 550; }
+.dsc-chat-item-running { flex: none; display: inline-flex; align-items: center; color: var(--dsc-link); }
+.dsc-chat-item-unread { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsc-link); }
 .dsc-chat-item-time { flex: none; font-size: 11px; color: var(--dsc-muted); }
 /* One hover action per row: everything else lives in its "···" menu. */
 .dsc-chat-item-more {
@@ -17150,6 +17436,15 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   line-height: 1.45;
 }
 .dsc-composer-warning .dsc-inline-button { color: var(--dsc-warn); }
+.dsc-composer-background {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 14px 4px;
+  color: var(--dsc-link);
+  font-size: 11.8px;
+  line-height: 1.45;
+}
 .dsc-composer-bar {
   display: flex;
   flex-wrap: wrap;
@@ -17973,6 +18268,65 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 .dsc-artifact-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .dsc-artifact-usage { margin-left: auto; flex: none; font-size: 11px; color: var(--dsc-muted); font-variant-numeric: tabular-nums; }
 .dsc-artifact-steps { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.dsc-artifact-timeline { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dsc-artifact-timeline-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsc-muted);
+  font-size: 11.6px;
+  text-align: left;
+}
+.dsc-artifact-timeline-toggle:hover { background: var(--dsc-hover); color: var(--dsc-text); }
+.dsc-artifact-timeline-toggle .dsc-icon { flex: none; }
+.dsc-artifact-timeline-title { flex: none; }
+.dsc-artifact-timeline-latest {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsc-tertiary);
+}
+.dsc-artifact-timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 2px 0 2px 18px;
+}
+.dsc-artifact-timeline-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: 11.4px;
+  line-height: 1.5;
+  color: var(--dsc-muted);
+}
+.dsc-artifact-timeline-row .dsc-icon,
+.dsc-artifact-timeline-row .dsc-spinner { flex: none; margin-top: 1px; }
+.dsc-artifact-timeline-dot { flex: none; width: 6px; height: 6px; margin: 5px 3px 0; border-radius: 50%; background: var(--dsc-border-strong); }
+.dsc-artifact-timeline-row.is-done .dsc-artifact-timeline-dot { background: var(--dsc-success); }
+.dsc-artifact-timeline-label { flex: none; color: var(--dsc-text); }
+.dsc-artifact-timeline-row.is-error,
+.dsc-artifact-timeline-row.is-error .dsc-artifact-timeline-label { color: var(--dsc-warn); }
+.dsc-artifact-timeline-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsc-muted);
+}
 .dsc-artifact-step { display: inline-flex; align-items: center; gap: 5px; font-size: 11.6px; line-height: 1.5; color: var(--dsc-muted); }
 .dsc-artifact-step.is-active { color: var(--dsc-link); }
 .dsc-artifact-step.is-done { color: var(--dsc-text); }
@@ -18010,6 +18364,44 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   transition: background var(--dsc-fast) ease;
 }
 .dsc-artifact-action:hover { background: var(--dsc-brand-soft); }
+.dsc-artifact-action.is-primary {
+  color: var(--dsc-warn);
+  background: color-mix(in srgb, var(--dsc-warn) 10%, transparent);
+}
+.dsc-artifact-action:disabled { opacity: 0.55; }
+.dsc-artifact-approval {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--dsc-warn) 28%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dsc-warn) 7%, transparent);
+}
+.dsc-artifact-approval-icon { flex: none; color: var(--dsc-warn); margin-top: 1px; }
+.dsc-artifact-approval-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dsc-artifact-approval-title { font-size: 12.2px; font-weight: 600; color: var(--dsc-warn); }
+.dsc-artifact-approval-reason { font-size: 11.4px; line-height: 1.5; color: var(--dsc-text); word-break: break-word; }
+.dsc-artifact-approval-actions { display: flex; flex: none; gap: 4px; }
+.dsc-artifact-steer { display: flex; align-items: center; gap: 6px; }
+.dsc-artifact-steer-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--dsc-border);
+  border-radius: 8px;
+  background: var(--dsc-bg);
+  color: var(--dsc-text);
+  font-family: var(--dsc-font);
+  font-size: 12px;
+  outline: 0;
+}
+.dsc-artifact-steer-input::placeholder { color: var(--dsc-muted); }
+.dsc-artifact-steer-input:focus {
+  border-color: color-mix(in srgb, var(--dsc-brand) 42%, var(--dsc-border-strong));
+}
+.dsc-artifact-steer .dsc-artifact-action { flex: none; height: 30px; }
 .dsc-artifact-error { display: flex; align-items: flex-start; gap: 7px; font-size: 11.8px; line-height: 1.55; color: var(--dsc-warn); }
 .dsc-artifact-error .dsc-icon { flex: none; margin-top: 1px; }
 .dsc-artifact-note { font-size: 11.5px; color: var(--dsc-muted); }
