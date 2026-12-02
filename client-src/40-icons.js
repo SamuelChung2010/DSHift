@@ -76,6 +76,12 @@ const IconFile = props => h(IconBase, props,
   h('path', { d: 'M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5Z' }),
   h('path', { d: 'M14 3.5v5h5M8.5 13h7M8.5 16.5h5' }),
 )
+/** A document with a pencil: the composer's document-editing switch. */
+const IconDocEdit = props => h(IconBase, props,
+  h('path', { d: 'M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9l-5.5-5.5Z' }),
+  h('path', { d: 'M13.5 3.5V9H19' }),
+  h('path', { d: 'M8.6 17.4l.5-2 4-4a1.25 1.25 0 0 1 1.8 1.8l-4 4-2.3.2Z' }),
+)
 const IconImage = props => h(IconBase, props,
   h('rect', { x: 3.5, y: 4.5, width: 17, height: 15, rx: 2.5 }),
   h('circle', { cx: 8.5, cy: 9.5, r: 1.6 }),
@@ -168,6 +174,7 @@ const ICONS = {
   sidebar: IconSidebar,
   arrowLeft: IconArrowLeft,
   file: IconFile,
+  docEdit: IconDocEdit,
   image: IconImage,
   warning: IconWarning,
   external: IconExternal,

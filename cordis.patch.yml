@@ -2,3 +2,57 @@
     - id: deepseek-chat-mode
       name: '@local/deepseek-chat-mode'
       config: {}
+    # Document mode's Agent preset. The Chat Host creates one Session per Chat
+    # conversation with its cwd set to that conversation's workspace, using this
+    # preset. It deliberately carries no web, subagent, plugin-manager, schedule
+    # or goal tools: a document task only needs files, a shell, Office and the
+    # delivery declaration.
+    - id: preset-artifacts
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: artifacts
+        name: Documents
+        order: 3
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are DSHift's document assistant powered by the {{model}} model.
+                You create and edit Word, Excel, PowerPoint and PDF documents inside
+                the session working directory, using the official office skills and
+                tools. Work only inside that directory, keep the user's originals
+                read-only, and deliver finished files with the present tool.
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-office
+            name: '@deepseek-ai/dsh-tool-office'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

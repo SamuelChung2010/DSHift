@@ -153,6 +153,11 @@ const chatStore = {
     sending: false,
     draft: '',
     attachments: [],
+    // Composer switches. Document mode is intentionally session-local and off by
+    // default, so a normal chat never pays for it.
+    documents: false,
+    // The open document preview, if any.
+    preview: null,
     toasts: [],
     settingsOpen: false,
     handoff: null,
@@ -1525,6 +1530,182 @@ function toggleSearch() {
   void saveSettings({ search: next }, { rollback: before })
 }
 
+function toggleDocuments() {
+  chatStore.set({ documents: chatStore.state.documents !== true })
+}
+
+/* ------------------------------------------------------------------------- */
+/* Document tasks: local copies, preview, open and download                   */
+/* ------------------------------------------------------------------------- */
+
+const ARTIFACT_EXT = new Set([
+  'doc', 'docx', 'odt', 'xls', 'xlsx', 'ods', 'csv', 'ppt', 'pptx', 'odp',
+  'pdf', 'txt', 'md', 'markdown',
+])
+const PREVIEW_EXT = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pdf'])
+let previewSequence = 0
+
+function artifactFileOf(name) {
+  const ext = String(name).split('.').pop().toLowerCase()
+  return ARTIFACT_EXT.has(ext)
+}
+
+function artifactPreviewable(file) {
+  if (file === null || typeof file !== 'object') return false
+  return PREVIEW_EXT.has(String(file.name).split('.').pop().toLowerCase())
+}
+
+function artifactConversationId(conversationId) {
+  return typeof conversationId === 'string' && conversationId !== ''
+    ? conversationId
+    : chatStore.state.activeId
+}
+
+/** Store one attachment's bytes in the document workspace before the task. */
+async function uploadArtifactAttachment(conversationId, item) {
+  const response = await hostFetch(
+    `/api/deepseek-chat/artifact/upload?conversationId=${encodeURIComponent(conversationId)}`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-file-name': encodeURIComponent(item.name),
+      },
+      body: item.file,
+    },
+  )
+  const text = await response.text()
+  let value = null
+  try {
+    value = JSON.parse(text)
+  } catch {
+    value = null
+  }
+  if (!response.ok) {
+    const error = new Error(value?.error?.message || `HTTP ${response.status}`)
+    error.payload = value?.error
+    throw error
+  }
+  return value?.file
+}
+
+function releasePreviewUrl(preview) {
+  if (preview?.url && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(preview.url)
+    } catch {
+      // The URL may already be released.
+    }
+  }
+}
+
+function openArtifactPreview(file, conversationId) {
+  if (!artifactPreviewable(file)) {
+    chatStore.toast(tr('artifactPreviewUnavailable'), 'warning')
+    return
+  }
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  releasePreviewUrl(chatStore.state.preview)
+  chatStore.set({
+    preview: {
+      conversationId: id,
+      file,
+      page: 1,
+      pageCount: 1,
+      url: '',
+      loading: true,
+      error: '',
+      missingFonts: '',
+    },
+  })
+  void loadArtifactPreviewPage(1)
+}
+
+async function loadArtifactPreviewPage(page) {
+  const preview = chatStore.state.preview
+  if (preview === null) return
+  const sequence = ++previewSequence
+  chatStore.set({ preview: { ...preview, loading: true, error: '' } })
+  try {
+    const response = await hostFetch(
+      `/api/deepseek-chat/artifact/preview?conversationId=${encodeURIComponent(preview.conversationId)}`
+      + `&file=${encodeURIComponent(preview.file.relPath)}&page=${page}`,
+    )
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const blob = await response.blob()
+    if (sequence !== previewSequence) return
+    const url = URL.createObjectURL(blob)
+    const pageCount = Math.max(1, Number(response.headers.get('x-page-count') ?? '1') || 1)
+    const fonts = decodeURIComponent(response.headers.get('x-missing-fonts') ?? '')
+    const current = chatStore.state.preview
+    if (current === null || sequence !== previewSequence) {
+      URL.revokeObjectURL(url)
+      return
+    }
+    releasePreviewUrl(current)
+    chatStore.set({
+      preview: { ...current, page, pageCount, url, loading: false, error: '', missingFonts: fonts },
+    })
+  } catch (error) {
+    if (sequence !== previewSequence) return
+    const current = chatStore.state.preview
+    if (current === null) return
+    chatStore.set({
+      preview: { ...current, loading: false, error: error instanceof Error ? error.message : String(error) },
+    })
+  }
+}
+
+function stepArtifactPreview(delta) {
+  const preview = chatStore.state.preview
+  if (preview === null || preview.loading) return
+  const page = Math.min(preview.pageCount, Math.max(1, preview.page + delta))
+  if (page === preview.page) return
+  void loadArtifactPreviewPage(page)
+}
+
+function closeArtifactPreview() {
+  previewSequence += 1
+  releasePreviewUrl(chatStore.state.preview)
+  chatStore.set({ preview: null })
+}
+
+async function openArtifactFile(file, conversationId) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  try {
+    await hostJson('/api/deepseek-chat/artifact/open', { conversationId: id, file: file.relPath })
+  } catch (error) {
+    chatStore.toast(tr('artifactOpenFailed', { message: error instanceof Error ? error.message : String(error) }), 'error')
+  }
+}
+
+async function downloadArtifact(file, conversationId) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  try {
+    const response = await hostFetch(
+      `/api/deepseek-chat/artifact/file?conversationId=${encodeURIComponent(id)}`
+      + `&file=${encodeURIComponent(file.relPath)}`,
+    )
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = file.name
+    document.body.appendChild(anchor)
+    // A synthetic click keeps this download from being mistaken for a second
+    // programmatic file-picker activation.
+    anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (error) {
+    chatStore.toast(tr('artifactDownloadFailed', { message: error instanceof Error ? error.message : String(error) }), 'error')
+  }
+}
+
 /* ------------------------------------------------------------------------- */
 /* Model preference                                                          */
 /* ------------------------------------------------------------------------- */
@@ -1861,9 +2042,30 @@ function clearComposer() {
 
 let pendingFrame = 0
 
+/**
+ * Mark any still-running document card as settled. The browser owns this only
+ * when the Host never sent a final frame (a stopped or broken stream); a Host
+ * message always carries the authoritative block state.
+ */
+function settleArtifactBlocks(message, status) {
+  const blocks = Array.isArray(message.blocks) ? message.blocks : []
+  let changed = false
+  const next = blocks.map((block) => {
+    if (block?.type !== 'artifact' || block.status !== 'running') return block
+    changed = true
+    return { ...block, status }
+  })
+  return changed ? { ...message, blocks: next } : message
+}
+
 function applyClientEvent(reply, event, indexes) {
   const next = reply.status === 'streaming' ? reply : { ...reply, status: 'streaming' }
   if (event === null || typeof event !== 'object') return next
+  // Document turns carry one complete block list per frame: progress rows and the
+  // final files are already host-validated, so the browser never merges deltas.
+  if (event.type === 'artifact' && Array.isArray(event.blocks)) {
+    return { ...next, blocks: event.blocks }
+  }
   if (event.type === 'message_start') {
     return {
       ...next,
@@ -2050,7 +2252,9 @@ async function runTurnStream({
           return
         }
         if (item.type === 'done') {
-          if (item.message) current = { ...item.message }
+          current = item.message
+            ? { ...item.message }
+            : settleArtifactBlocks({ ...current, status: 'done', updatedAt: Date.now() }, 'done')
           if (item.conversation) upsertSummary(item.conversation)
           finish()
           return
@@ -2059,7 +2263,10 @@ async function runTurnStream({
           const info = friendlyError(item.error)
           current = item.message
             ? { ...item.message }
-            : { ...current, status: 'error', error: item.error ?? { message: info.text }, updatedAt: Date.now() }
+            : settleArtifactBlocks(
+                { ...current, status: 'error', error: item.error ?? { message: info.text }, updatedAt: Date.now() },
+                'error',
+              )
           finish()
           const recovered = recoverUnavailableModel(item.error)
           if (!recovered) chatStore.toast(info.text, 'error')
@@ -2067,13 +2274,15 @@ async function runTurnStream({
           return
         }
         if (item.type === 'aborted') {
-          current = item.message ? { ...item.message } : { ...current, status: 'stopped', updatedAt: Date.now() }
+          current = item.message
+            ? { ...item.message }
+            : settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
           finish()
         }
       },
     })
     if (chatStore.state.streaming !== null) {
-      current = { ...current, status: 'stopped', updatedAt: Date.now() }
+      current = settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
       finish()
     }
   } catch (error) {
@@ -2082,7 +2291,7 @@ async function runTurnStream({
         restore()
         return
       }
-      current = { ...current, status: 'stopped', updatedAt: Date.now() }
+      current = settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
       finish()
     } else {
       const payloadInfo = error?.payload ?? { message: error instanceof Error ? error.message : String(error) }
@@ -2094,7 +2303,10 @@ async function runTurnStream({
         if (info.action === 'settings') chatStore.set({ settingsOpen: true })
         return
       }
-      current = { ...current, status: 'error', error: payloadInfo, updatedAt: Date.now() }
+      current = settleArtifactBlocks(
+        { ...current, status: 'error', error: payloadInfo, updatedAt: Date.now() },
+        'error',
+      )
       finish()
       if (!recovered) chatStore.toast(info.text, 'error')
       if (info.action === 'settings') chatStore.set({ settingsOpen: true })
@@ -2151,6 +2363,23 @@ async function sendMessage() {
     markSendInFlight(false)
     return
   }
+  const artifactTurn = state.documents === true && chatStore.state.bootData?.artifacts?.enabled === true
+  if (artifactTurn) {
+    // Chat's ordinary upload lives in the remote Files API, which Agent tools
+    // cannot read. Document mode copies the same files into the workspace first;
+    // a failure leaves the draft and attachments in the composer untouched.
+    const copies = sentAttachments.filter(item => item.file && artifactFileOf(item.name))
+    try {
+      for (const item of copies) await uploadArtifactAttachment(conversationId, item)
+    } catch (error) {
+      markSendInFlight(false)
+      chatStore.toast(
+        tr('artifactUploadFailed', { message: error instanceof Error ? error.message : String(error) }),
+        'error',
+      )
+      return
+    }
+  }
 
   const now = Date.now()
   const userMessage = {
@@ -2191,6 +2420,7 @@ async function sendMessage() {
       model: reply.model,
       effort: reply.effort,
       locale: streamLocale(),
+      ...(artifactTurn ? { artifact: true } : {}),
     },
     assistant: reply,
     initialMessages: messages,
@@ -3351,6 +3581,13 @@ const chatActions = {
   saveSettings,
   toggleThinking,
   toggleSearch,
+  toggleDocuments,
+  openArtifactPreview,
+  loadArtifactPreviewPage,
+  stepArtifactPreview,
+  closeArtifactPreview,
+  openArtifactFile,
+  downloadArtifact,
   selectModel,
   selectEffort,
   setSendKey,

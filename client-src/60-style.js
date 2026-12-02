@@ -1845,29 +1845,44 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 /* Direct on/off controls for web search and deep thinking. They sit in the
    native 28px chip row: only the tint changes when on, so toggling never
    resizes the editor or moves the model seat. */
+/* Direct on/off controls for web search, deep thinking and document editing.
+   All three share one standard capsule: a hairline stroke, a soft tint when on,
+   and identical height, radius, padding and icon size, so toggling one never
+   moves its neighbour. Off is the neutral stroke/text pair; on is the business
+   blue stroke, tint and label. */
 .dsc-tool-toggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: var(--dsc-control-h);
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--dsc-radius-control);
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--dsc-border-strong);
+  border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsc-muted);
-  font-size: 13px;
+  font-size: 12.8px;
   line-height: 20px;
   font-weight: 500;
   white-space: nowrap;
   flex: none;
-  transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease;
+  transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease, border-color var(--dsc-fast) ease;
 }
-.dsc-tool-toggle:hover:not(:disabled) { background: var(--dsc-interactive); color: var(--dsc-text); }
+.dsc-tool-toggle:hover:not(:disabled) {
+  background: var(--dsc-hover);
+  border-color: color-mix(in srgb, var(--dsc-text) 24%, transparent);
+  color: var(--dsc-text);
+}
 .dsc-tool-toggle.is-on {
-  background: color-mix(in srgb, var(--dsc-business) 12%, transparent);
+  border-color: color-mix(in srgb, var(--dsc-business) 52%, transparent);
+  background: color-mix(in srgb, var(--dsc-business) 13%, transparent);
   color: var(--dsc-business);
 }
-.dsc-tool-toggle.is-on:hover:not(:disabled) { background: color-mix(in srgb, var(--dsc-business) 18%, transparent); }
+.dsc-tool-toggle.is-on:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--dsc-business) 68%, transparent);
+  background: color-mix(in srgb, var(--dsc-business) 19%, transparent);
+}
 .dsc-tool-toggle:disabled { opacity: 0.42; cursor: default; }
 .dsc-tool-toggle-label { overflow: hidden; text-overflow: ellipsis; }
 /* The model seat is one trigger: API name plus the current effort in the
@@ -2613,6 +2628,96 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   color: var(--dsc-warn);
 }
 
+/* ---------- document task card and preview ---------- */
+/* One card per document turn: status head, the progress rows the Agent reported,
+   the delivered files, and the failure text (if any). The palette is the Chat
+   surface's own, so light/dark follow the Harness theme automatically. */
+.dsc-artifact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--dsc-border-strong);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-layer2) 42%, transparent);
+}
+.dsc-artifact.is-error,
+.dsc-artifact.is-needs-approval {
+  border-color: color-mix(in srgb, var(--dsc-warn) 32%, transparent);
+  background: color-mix(in srgb, var(--dsc-warn) 6%, transparent);
+}
+.dsc-artifact-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dsc-artifact-icon { display: inline-flex; flex: none; color: var(--dsc-link); }
+.dsc-artifact.is-error .dsc-artifact-icon,
+.dsc-artifact.is-needs-approval .dsc-artifact-icon { color: var(--dsc-warn); }
+.dsc-artifact-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.dsc-artifact-usage { margin-left: auto; flex: none; font-size: 11px; color: var(--dsc-muted); font-variant-numeric: tabular-nums; }
+.dsc-artifact-steps { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.dsc-artifact-step { display: inline-flex; align-items: center; gap: 5px; font-size: 11.6px; line-height: 1.5; color: var(--dsc-muted); }
+.dsc-artifact-step.is-active { color: var(--dsc-link); }
+.dsc-artifact-step.is-done { color: var(--dsc-text); }
+.dsc-artifact-step.is-error { color: var(--dsc-warn); }
+.dsc-artifact-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.45; }
+.dsc-artifact-files { display: flex; flex-direction: column; gap: 6px; }
+.dsc-artifact-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dsc-border);
+  border-radius: 10px;
+  background: var(--dsc-layer);
+}
+.dsc-artifact-file-icon { display: inline-flex; flex: none; color: var(--dsc-link); }
+.dsc-artifact-file[data-kind="excel"] .dsc-artifact-file-icon { color: var(--dsc-success); }
+.dsc-artifact-file[data-kind="slides"] .dsc-artifact-file-icon { color: var(--dsc-warn); }
+.dsc-artifact-file[data-kind="pdf"] .dsc-artifact-file-icon { color: var(--dsc-error); }
+.dsc-artifact-file-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dsc-artifact-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.6px; font-weight: 560; }
+.dsc-artifact-file-meta { font-size: 10.8px; color: var(--dsc-muted); }
+.dsc-artifact-file-actions { display: flex; flex: none; gap: 2px; }
+.dsc-artifact-action {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsc-link);
+  font-size: 11.6px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background var(--dsc-fast) ease;
+}
+.dsc-artifact-action:hover { background: var(--dsc-brand-soft); }
+.dsc-artifact-error { display: flex; align-items: flex-start; gap: 7px; font-size: 11.8px; line-height: 1.55; color: var(--dsc-warn); }
+.dsc-artifact-error .dsc-icon { flex: none; margin-top: 1px; }
+.dsc-artifact-note { font-size: 11.5px; color: var(--dsc-muted); }
+.dsc-artifact-preview-modal { width: min(920px, 100%); height: min(86vh, 900px); }
+.dsc-artifact-preview-head { min-width: 0; }
+.dsc-artifact-preview-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-artifact-preview-body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background: color-mix(in srgb, var(--dsc-text) 4%, var(--dsc-layer2));
+}
+.dsc-artifact-preview-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--dsc-bg);
+  box-shadow: var(--dsc-shadow-soft);
+}
+.dsc-artifact-preview-state { display: flex; align-items: center; gap: 9px; color: var(--dsc-muted); font-size: 12.6px; }
+.dsc-artifact-preview-state.is-error { color: var(--dsc-warn); }
+
 /* ---------- long-term memory ---------- */
 .dsc-settings-tabs { display: flex; gap: 2px; padding: 12px 20px 0; }
 .dsc-settings-tab { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dsc-muted); font-size: 12.2px; font-weight: 560; transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease; }
@@ -2806,7 +2911,7 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 }
 @media (max-width: 620px) {
   .dsc-model-trigger { max-width: 188px; }
-  .dsc-tool-toggle { width: var(--dsc-control-h); padding: 0; justify-content: center; }
+  .dsc-tool-toggle { width: 30px; height: 30px; padding: 0; justify-content: center; }
   .dsc-tool-toggle-label { display: none; }
   .dsc-composer-bar { padding: 2px 6px 6px; gap: 6px; }
   .dsc-composer-left { gap: 6px; }
@@ -2828,6 +2933,14 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   .dsc-modal-body { padding: 14px 14px 16px; }
   .dsc-modal-head { padding: 14px 14px 12px; }
   .dsc-modal-foot { padding: 10px 14px 14px; }
+  /* Narrow windows: the artifact card keeps its head on one line, stacks the
+     file card actions under the name, and the preview uses the whole sheet. */
+  .dsc-artifact { padding: 10px 11px; }
+  .dsc-artifact-file { flex-wrap: wrap; }
+  .dsc-artifact-file-actions { width: 100%; justify-content: flex-end; }
+  .dsc-artifact-preview-modal { width: 100%; height: 92vh; }
+  .dsc-artifact-preview-body { padding: 8px; }
+  .dsc-artifact-preview .dsc-modal-foot { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dsc-root *, .dsc-root *::before, .dsc-root *::after,

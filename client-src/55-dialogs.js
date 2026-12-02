@@ -1291,6 +1291,80 @@ function ConfirmDialog() {  const t = useT()
   )
 }
 
+/**
+ * Read-only document preview. Office Kit renders one page as PNG in the Host, so
+ * the dialog only shows an <img>; opening the file in its native application
+ * stays available from the footer.
+ */
+function ArtifactPreviewDialog() {
+  const t = useT()
+  const preview = useChat(state => state.preview)
+  if (preview === null) return null
+  const close = () => chatActions.closeArtifactPreview()
+  const pageLabel = preview.pageCount > 1
+    ? t('artifactPreviewPage', { page: preview.page, count: preview.pageCount })
+    : ''
+  return h(ModalBackdrop, { onDismiss: close, className: 'dsc-artifact-preview' },
+    h('div', {
+      className: 'dsc-modal dsc-artifact-preview-modal',
+      role: 'dialog', 'aria-modal': 'true', 'aria-label': preview.file.name,
+    },
+      h('header', { className: 'dsc-modal-head' },
+        h('div', { className: 'dsc-artifact-preview-head' },
+          h('h2', { title: preview.file.relPath }, preview.file.name),
+          preview.missingFonts !== ''
+            ? h('p', { className: 'dsc-modal-sub' }, t('artifactPreviewMissingFonts', { fonts: preview.missingFonts }))
+            : pageLabel !== '' ? h('p', { className: 'dsc-modal-sub' }, pageLabel) : null,
+        ),
+        h('button', {
+          type: 'button', className: 'dsc-icon-button', title: t('close'), 'aria-label': t('close'),
+          autoFocus: true, onClick: close,
+        }, h(Icon, { name: 'close', size: 16 })),
+      ),
+      h('div', { className: 'dsc-artifact-preview-body' },
+        preview.loading
+          ? h('div', { className: 'dsc-artifact-preview-state' }, h(Spinner, { size: 20 }), t('loading'))
+          : preview.error !== ''
+            ? h('div', { className: 'dsc-artifact-preview-state is-error' },
+                h(Icon, { name: 'warning', size: 18 }),
+                h('span', null, t('artifactPreviewFailed', { message: preview.error })),
+              )
+            : h('img', {
+                className: 'dsc-artifact-preview-image',
+                src: preview.url,
+                alt: preview.file.name,
+                draggable: 'false',
+              }),
+      ),
+      h('footer', { className: 'dsc-modal-foot' },
+        h('span', { className: 'dsc-modal-foot-note' }, pageLabel),
+        preview.pageCount > 1
+          ? h('button', {
+              type: 'button', className: 'dsc-secondary-button',
+              disabled: preview.loading || preview.page <= 1,
+              onClick: () => chatActions.stepArtifactPreview(-1),
+            }, h(Icon, { name: 'chevronLeft', size: 14 }), t('artifactPrev'))
+          : null,
+        preview.pageCount > 1
+          ? h('button', {
+              type: 'button', className: 'dsc-secondary-button',
+              disabled: preview.loading || preview.page >= preview.pageCount,
+              onClick: () => chatActions.stepArtifactPreview(1),
+            }, t('artifactNext'), h(Icon, { name: 'chevronRight', size: 14 }))
+          : null,
+        h('button', {
+          type: 'button', className: 'dsc-secondary-button',
+          onClick: () => { void chatActions.downloadArtifact(preview.file, preview.conversationId) },
+        }, h(Icon, { name: 'continue', size: 14 }), t('artifactDownload')),
+        h('button', {
+          type: 'button', className: 'dsc-primary-button',
+          onClick: () => { void chatActions.openArtifactFile(preview.file, preview.conversationId) },
+        }, t('artifactOpen')),
+      ),
+    ),
+  )
+}
+
 function Toasts() {
   const toasts = useChat(state => state.toasts)
   if (toasts.length === 0) return null

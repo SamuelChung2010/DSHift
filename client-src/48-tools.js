@@ -68,6 +68,24 @@ const BUILTIN_CHAT_TOOLS = [
     active: state => state.settings.thinking === true,
     run: () => chatActions.toggleThinking(),
   },
+  {
+    id: 'documents',
+    kind: 'toggle',
+    surface: 'composer',
+    icon: 'docEdit',
+    labelKey: 'documents',
+    hintKey: 'documentsHint',
+    order: 40,
+    // Document mode needs the Host's Agent bridge. An older Host omits the
+    // bootstrap block, so the switch stays in place but disabled.
+    available: state => (
+      state.bootData?.artifacts?.enabled === true
+        ? { enabled: true }
+        : { enabled: false, reasonKey: 'toolDocumentsUnavailable' }
+    ),
+    active: state => state.documents === true,
+    run: () => chatActions.toggleDocuments(),
+  },
 ]
 
 /** Add one tool to the composer surfaces; returns its unregister function. */

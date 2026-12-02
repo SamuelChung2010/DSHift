@@ -72,6 +72,8 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     joinWorkspacePath,
     isAbsoluteWorkspacePath,
     AssistantMessage,
+    ArtifactBlock,
+    ArtifactPreviewDialog,
     UserMessage,
     UserMessageEditor,
     VersionNav,

@@ -1239,9 +1239,13 @@ if (!cssRule('.dsc-modeswitch {').includes('corner-shape: round')) {
   throw new Error('the mode switch and handoff button must share the same capsule shape')
 }
 const quickTools = collectByClass(composerTree, 'dsc-tool-toggle')
-if (quickTools.length !== 2) throw new Error(`search and deep thinking need direct buttons: ${quickTools.length}`)
-if (quickTools.map(node => node.props['data-tool']).join(',') !== 'web-search,deep-thinking') throw new Error('the quick toggles must be search then deep thinking')
-if (quickTools.some(node => node.props['aria-pressed'] !== true)) throw new Error('both direct toggles must show their on state')
+if (quickTools.length !== 3) throw new Error(`search, deep thinking and documents need direct buttons: ${quickTools.length}`)
+if (quickTools.map(node => node.props['data-tool']).join(',') !== 'web-search,deep-thinking,documents') {
+  throw new Error('the quick toggles must be search, deep thinking, then documents')
+}
+if (quickTools[0].props['aria-pressed'] !== true || quickTools[1].props['aria-pressed'] !== true) {
+  throw new Error('the enabled direct toggles must show their on state')
+}
 if (collectByClass(composerTree, 'dsc-active-tool').length !== 0) throw new Error('toggles must not become removable chips')
 if (collectByClass(composerTree, 'dsc-effort-trigger').length !== 0) throw new Error('effort must live in the model seat, not a second trigger')
 const effortSeat = collectByClass(composerTree, 'dsc-model-effort')
@@ -1321,9 +1325,9 @@ console.log('COMPOSER_VISION_OK')
 
 // The tool registry is the one extension point; no fake entries exist.
 const toolIds = captured.chatToolDefinitions().map(tool => tool.id)
-if (toolIds.join(',') !== 'upload,web-search,deep-thinking') throw new Error(`unexpected tools: ${toolIds.join(',')}`)
+if (toolIds.join(',') !== 'upload,web-search,deep-thinking,documents') throw new Error(`unexpected tools: ${toolIds.join(',')}`)
 if (captured.chatMenuTools().map(tool => tool.id).join(',') !== 'upload') throw new Error('the + menu must only contain action tools')
-if (captured.composerToolDefinitions().map(tool => tool.id).join(',') !== 'web-search,deep-thinking') throw new Error('the composer must own the two quick toggles')
+if (captured.composerToolDefinitions().map(tool => tool.id).join(',') !== 'web-search,deep-thinking,documents') throw new Error('the composer must own the three quick toggles')
 let ranCustomTool = 0
 const unregister = captured.registerChatTool({
   id: 'test-tool', kind: 'action', icon: 'spark', labelKey: 'toolsMenu', hintKey: 'toolsMenu',
@@ -1336,7 +1340,7 @@ customTool.run()
 if (ranCustomTool !== 1) throw new Error('a registered tool must run its action')
 unregister()
 if (captured.chatToolDefinitions().some(tool => tool.id === 'test-tool')) throw new Error('unregister must remove the tool')
-if (captured.chatToolDefinitions().length !== 3) throw new Error('only implemented tools may be registered')
+if (captured.chatToolDefinitions().length !== 4) throw new Error('only implemented tools may be registered')
 console.log('TOOLS_REGISTRY_OK')
 
 // Model helpers read the Host catalog and clamp to real tiers.
@@ -1379,7 +1383,7 @@ captured.chatStore.set({
 })
 composerTree = React.createElement(captured.Composer)
 const disabledTools = collectByClass(composerTree, 'dsc-tool-toggle')
-if (disabledTools.length !== 2 || disabledTools.some(node => node.props.disabled !== true)) throw new Error('unsupported capabilities must disable the direct buttons')
+if (disabledTools.length !== 3 || disabledTools.some(node => node.props.disabled !== true)) throw new Error('unsupported capabilities must disable the direct buttons')
 if (!disabledTools.every(node => String(node.props.title).includes('不支持'))) throw new Error('a disabled tool must explain why')
 if (collectByClass(composerTree, 'dsc-model-effort').length !== 0) throw new Error('a model without thinking must not show an effort value')
 captured.chatStore.set({
@@ -1784,5 +1788,132 @@ captured.chatStore.set({
 const rootTree = React.createElement(captured.ChatRoot)
 if (collectByClass(rootTree, 'dsc-memory-extract-modal').length !== 1) throw new Error('ChatRoot must mount the import-memory dialog while it is open')
 captured.chatStore.set({ importMemoryOpen: false, importMemoryBatch: [] })
+
+// ---------------------------------------------------------------------------
+// Document mode: the composer's third capsule, the task card, the preview sheet,
+// and one artifact turn through the same NDJSON stream the Host uses.
+// ---------------------------------------------------------------------------
+console.log('DOCUMENTS_START')
+const docBootstrap = {
+  ...bootstrap,
+  artifacts: { enabled: true, preview: true, maxBytes: 67108864 },
+}
+captured.chatStore.set({
+  open: true, boot: 'ready', bootData: docBootstrap, activeId: null, messages: [],
+  documents: false, streaming: null, attachments: [], draft: '',
+})
+const documentsComposerTree = React.createElement(captured.Composer)
+const documentsToggles = collectByClass(documentsComposerTree, 'dsc-tool-toggle')
+const toggleCapsule = cssRule('.dsc-tool-toggle {')
+for (const declaration of [
+  'height: 30px', 'padding: 0 11px', 'gap: 6px', 'border: 1px solid var(--dsc-border-strong)',
+  'border-radius: 999px', 'font-size: 12.8px', 'justify-content: center',
+]) {
+  if (!toggleCapsule.includes(declaration)) throw new Error(`the quick toggles need the shared capsule rule: ${declaration}`)
+}
+const toggleOnRule = cssRule('.dsc-tool-toggle.is-on {')
+for (const declaration of ['border-color: color-mix(', 'background: color-mix(', 'color: var(--dsc-business)']) {
+  if (!toggleOnRule.includes(declaration)) throw new Error(`the enabled capsule must be business blue: ${declaration}`)
+}
+const documentsToggleOrder = documentsToggles.map(node => node.props['data-tool']).join(',')
+if (documentsToggleOrder !== 'web-search,deep-thinking,documents') {
+  throw new Error(`composer capsules must follow + then search, thinking, documents: ${documentsToggleOrder}`)
+}
+if (documentsToggles[2].props['aria-pressed'] !== false) throw new Error('document mode must start off')
+const documentsIdleTextarea = collectByClass(documentsComposerTree, 'dsc-editor-field')[0]
+if (documentsIdleTextarea.props.placeholder !== captured.DICTS.zh.composerPlaceholder) {
+  throw new Error('the idle composer keeps its normal placeholder')
+}
+captured.chatStore.set({ documents: true })
+const documentsActiveComposer = React.createElement(captured.Composer)
+const documentsActiveToggles = collectByClass(documentsActiveComposer, 'dsc-tool-toggle')
+if (documentsActiveToggles[2].props['aria-pressed'] !== true) throw new Error('the document switch must report its on state')
+const documentsActiveTextarea = collectByClass(documentsActiveComposer, 'dsc-editor-field')[0]
+if (documentsActiveTextarea.props.placeholder !== captured.DICTS.zh.documentsPlaceholder) {
+  throw new Error('the document composer must explain what to send')
+}
+captured.chatStore.set({ documents: false, bootData: bootstrap })
+const documentsUnsupportedComposer = React.createElement(captured.Composer)
+const documentsUnsupportedToggle = collectByClass(documentsUnsupportedComposer, 'dsc-tool-toggle')[2]
+if (documentsUnsupportedToggle.props.disabled !== true) throw new Error('an unsupported Host must disable the document switch')
+captured.chatStore.set({ bootData: docBootstrap })
+
+const artifactBlock = {
+  type: 'artifact',
+  taskId: 't1',
+  conversationId: 'c1',
+  status: 'done',
+  steps: [{ id: 'prepare', state: 'done' }, { id: 'write', state: 'done' }, { id: 'deliver', state: 'done' }],
+  files: [{ name: '季度报告.docx', relPath: 'files/季度报告.docx', kind: 'word', bytes: 12000, presented: true }],
+  usage: { inputTokens: 1000, outputTokens: 200 },
+  text: '已生成季度报告。',
+  error: '',
+  notice: '',
+}
+const docAssistant = {
+  id: 'a-doc', role: 'assistant', createdAt: 1, updatedAt: 2, status: 'done',
+  blocks: [artifactBlock, { type: 'text', text: '已生成季度报告。', citations: [] }],
+}
+render('AssistantMessage-artifact', captured.AssistantMessage, { message: docAssistant, streaming: false, isLast: true })
+const documentsCardTree = React.createElement(captured.AssistantMessage, { message: docAssistant, streaming: false, isLast: true })
+if (collectByClass(documentsCardTree, 'dsc-artifact').length !== 1) throw new Error('the document card must render')
+if (collectByClass(documentsCardTree, 'dsc-artifact-file').length !== 1) throw new Error('the delivered file must render a card')
+if (collectByClass(documentsCardTree, 'dsc-artifact-action').length !== 3) {
+  throw new Error('each file needs Preview, Open and Download')
+}
+if (!collectionText(documentsCardTree).includes(captured.DICTS.zh.artifactDone)) {
+  throw new Error('the card must localize its status')
+}
+
+captured.chatStore.set({
+  preview: {
+    conversationId: 'c1',
+    file: { name: '季度报告.docx', relPath: 'files/季度报告.docx', kind: 'word' },
+    page: 1, pageCount: 2, url: 'blob:doc-preview', loading: false, error: '', missingFonts: '',
+  },
+})
+const documentsPreviewDialog = collectByClass(React.createElement(captured.ChatRoot), 'dsc-artifact-preview-modal')
+if (documentsPreviewDialog.length !== 1) throw new Error('ChatRoot must mount the preview dialog while it is open')
+if (collectByClass(React.createElement(captured.ArtifactPreviewDialog), 'dsc-artifact-preview-image').length !== 1) {
+  throw new Error('the preview sheet must show the rendered page')
+}
+captured.chatActions.closeArtifactPreview()
+if (captured.chatStore.state.preview !== null) throw new Error('closing the preview must clear it')
+
+// One document turn through the real client stream path.
+let documentBody = null
+context.fetch = async (url, init) => {
+  const target = String(url)
+  if (!target.includes('/api/deepseek-chat/stream')) {
+    return new Response(JSON.stringify({ error: { message: `unexpected ${target}` } }), { status: 500 })
+  }
+  documentBody = JSON.parse(init.body)
+  return ndjsonResponse([
+    { type: 'start', conversationId: 'c1', userMessageId: 'u-doc', assistantMessageId: 'a-doc', title: '季度报告', messages: [] },
+    { type: 'event', event: { type: 'artifact', blocks: [{ ...artifactBlock, status: 'running', files: [], text: '' }] } },
+    { type: 'event', event: { type: 'artifact', blocks: [artifactBlock, { type: 'text', text: artifactBlock.text, citations: [] }] } },
+    {
+      type: 'done',
+      message: docAssistant,
+      conversation: { id: 'c1', title: '季度报告', titleAuto: false, createdAt: 1, updatedAt: 2, messageCount: 2 },
+    },
+  ])
+}
+captured.chatStore.set({
+  activeId: 'c1', messages: [], draft: '帮我做一个季度报告 docx', attachments: [],
+  documents: true, bootData: docBootstrap, streaming: null, boot: 'ready',
+  auth: { ready: true, mode: 'auto', source: 'account', accountSignedIn: true, canStoreKey: true },
+  settings: { authMode: 'auto', thinking: false, search: false, systemPrompt: '' },
+})
+await captured.chatActions.sendMessage()
+if (documentBody?.artifact !== true) throw new Error('a document turn must tell the Host to use the Agent Runtime')
+const settledDoc = captured.chatStore.state.messages.find(message => message.role === 'assistant')
+const settledArtifact = settledDoc?.blocks?.find(block => block.type === 'artifact')
+if (settledArtifact?.status !== 'done' || settledArtifact.files.length !== 1) {
+  throw new Error(`the document reply must settle with its file: ${JSON.stringify(settledArtifact)}`)
+}
+if (captured.chatStore.state.streaming !== null) throw new Error('a document turn must release the stream')
+captured.chatStore.set({ documents: false })
+console.log('DOCUMENTS_OK')
 
 console.log('SMOKE_OK')

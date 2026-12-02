@@ -312,6 +312,38 @@ const DICT_ZH = {
   pureThinkingHint: '仅深度思考：先推理，不访问网络',
   toolSearchUnavailable: '当前模型不支持联网搜索',
   toolThinkingUnavailable: '当前模型不支持深度思考',
+  // Document mode
+  documents: '文档编辑',
+  documentsHint: '创建或编辑 Word、Excel、PPT、PDF 文档',
+  documentsPlaceholder: '描述要创建或修改的文档',
+  toolDocumentsUnavailable: '当前 Harness 不支持文档编辑',
+  artifactRunning: '正在生成文档…',
+  artifactDone: '文档已生成',
+  artifactStopped: '文档任务已停止',
+  artifactFailed: '文档任务失败',
+  artifactNeedsApproval: '文档任务需要授权',
+  artifactStepPrepare: '准备文档',
+  artifactStepSkills: '加载文档能力',
+  artifactStepWrite: '编写文档',
+  artifactStepConvert: '转换格式',
+  artifactStepCheck: '检查版式',
+  artifactStepDeliver: '整理交付',
+  artifactStepApprove: '等待授权',
+  artifactTokens: '约 {tokens} tokens',
+  artifactPreview: '预览',
+  artifactOpen: '打开',
+  artifactDownload: '下载',
+  artifactOpenFailed: '无法打开文件：{message}',
+  artifactDownloadFailed: '下载失败：{message}',
+  artifactPreviewFailed: '无法预览：{message}',
+  artifactPreviewPage: '第 {page} / {count} 页',
+  artifactPreviewMissingFonts: '缺少字体：{fonts}。预览由本机渲染，版式可能与 Office 不同。',
+  artifactPreviewUnavailable: '该文件类型暂不支持预览，可下载或用默认应用打开。',
+  artifactNoFile: '任务结束，但没有生成文件。',
+  artifactDelivered: '已交付',
+  artifactUploadFailed: '无法复制到文档工作区：{message}',
+  artifactPrev: '上一页',
+  artifactNext: '下一页',
   modelFlashDesc: '快速响应，支持图片理解，适合日常对话',
   modelProDesc: '推理能力更强，不支持图片理解；联网工具建议改用 Flash',
   modelNoVision: '不支持图片',
@@ -846,6 +878,38 @@ const DICT_EN = {
   pureThinkingHint: 'Thinking only: reason first, no network access',
   toolSearchUnavailable: 'This model cannot search the web',
   toolThinkingUnavailable: 'This model cannot think first',
+  // Document mode
+  documents: 'Documents',
+  documentsHint: 'Create or edit Word, Excel, PPT and PDF files',
+  documentsPlaceholder: 'Describe the document to create or change',
+  toolDocumentsUnavailable: 'This Harness cannot edit documents',
+  artifactRunning: 'Creating document…',
+  artifactDone: 'Document ready',
+  artifactStopped: 'Document task stopped',
+  artifactFailed: 'Document task failed',
+  artifactNeedsApproval: 'Document task needs approval',
+  artifactStepPrepare: 'Preparing',
+  artifactStepSkills: 'Loading document skills',
+  artifactStepWrite: 'Writing',
+  artifactStepConvert: 'Converting',
+  artifactStepCheck: 'Checking layout',
+  artifactStepDeliver: 'Delivering',
+  artifactStepApprove: 'Waiting for approval',
+  artifactTokens: '~{tokens} tokens',
+  artifactPreview: 'Preview',
+  artifactOpen: 'Open',
+  artifactDownload: 'Download',
+  artifactOpenFailed: 'Could not open the file: {message}',
+  artifactDownloadFailed: 'Download failed: {message}',
+  artifactPreviewFailed: 'Could not preview the file: {message}',
+  artifactPreviewPage: 'Page {page} of {count}',
+  artifactPreviewMissingFonts: 'Missing fonts: {fonts}. The preview is rendered locally; layout may differ from Office.',
+  artifactPreviewUnavailable: 'Preview is not available for this file type. Download it or open it in the default app.',
+  artifactNoFile: 'The task finished without a file.',
+  artifactDelivered: 'Delivered',
+  artifactUploadFailed: 'Could not copy the file into the document workspace: {message}',
+  artifactPrev: 'Previous page',
+  artifactNext: 'Next page',
   modelFlashDesc: 'Fast everyday chat, reads images',
   modelProDesc: 'Stronger reasoning, no image input; web tools prefer Flash',
   modelNoVision: 'No image input',
@@ -1234,6 +1298,11 @@ const chatStore = {
     sending: false,
     draft: '',
     attachments: [],
+    // Composer switches. Document mode is intentionally session-local and off by
+    // default, so a normal chat never pays for it.
+    documents: false,
+    // The open document preview, if any.
+    preview: null,
     toasts: [],
     settingsOpen: false,
     handoff: null,
@@ -2606,6 +2675,182 @@ function toggleSearch() {
   void saveSettings({ search: next }, { rollback: before })
 }
 
+function toggleDocuments() {
+  chatStore.set({ documents: chatStore.state.documents !== true })
+}
+
+/* ------------------------------------------------------------------------- */
+/* Document tasks: local copies, preview, open and download                   */
+/* ------------------------------------------------------------------------- */
+
+const ARTIFACT_EXT = new Set([
+  'doc', 'docx', 'odt', 'xls', 'xlsx', 'ods', 'csv', 'ppt', 'pptx', 'odp',
+  'pdf', 'txt', 'md', 'markdown',
+])
+const PREVIEW_EXT = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pdf'])
+let previewSequence = 0
+
+function artifactFileOf(name) {
+  const ext = String(name).split('.').pop().toLowerCase()
+  return ARTIFACT_EXT.has(ext)
+}
+
+function artifactPreviewable(file) {
+  if (file === null || typeof file !== 'object') return false
+  return PREVIEW_EXT.has(String(file.name).split('.').pop().toLowerCase())
+}
+
+function artifactConversationId(conversationId) {
+  return typeof conversationId === 'string' && conversationId !== ''
+    ? conversationId
+    : chatStore.state.activeId
+}
+
+/** Store one attachment's bytes in the document workspace before the task. */
+async function uploadArtifactAttachment(conversationId, item) {
+  const response = await hostFetch(
+    `/api/deepseek-chat/artifact/upload?conversationId=${encodeURIComponent(conversationId)}`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-file-name': encodeURIComponent(item.name),
+      },
+      body: item.file,
+    },
+  )
+  const text = await response.text()
+  let value = null
+  try {
+    value = JSON.parse(text)
+  } catch {
+    value = null
+  }
+  if (!response.ok) {
+    const error = new Error(value?.error?.message || `HTTP ${response.status}`)
+    error.payload = value?.error
+    throw error
+  }
+  return value?.file
+}
+
+function releasePreviewUrl(preview) {
+  if (preview?.url && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(preview.url)
+    } catch {
+      // The URL may already be released.
+    }
+  }
+}
+
+function openArtifactPreview(file, conversationId) {
+  if (!artifactPreviewable(file)) {
+    chatStore.toast(tr('artifactPreviewUnavailable'), 'warning')
+    return
+  }
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  releasePreviewUrl(chatStore.state.preview)
+  chatStore.set({
+    preview: {
+      conversationId: id,
+      file,
+      page: 1,
+      pageCount: 1,
+      url: '',
+      loading: true,
+      error: '',
+      missingFonts: '',
+    },
+  })
+  void loadArtifactPreviewPage(1)
+}
+
+async function loadArtifactPreviewPage(page) {
+  const preview = chatStore.state.preview
+  if (preview === null) return
+  const sequence = ++previewSequence
+  chatStore.set({ preview: { ...preview, loading: true, error: '' } })
+  try {
+    const response = await hostFetch(
+      `/api/deepseek-chat/artifact/preview?conversationId=${encodeURIComponent(preview.conversationId)}`
+      + `&file=${encodeURIComponent(preview.file.relPath)}&page=${page}`,
+    )
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const blob = await response.blob()
+    if (sequence !== previewSequence) return
+    const url = URL.createObjectURL(blob)
+    const pageCount = Math.max(1, Number(response.headers.get('x-page-count') ?? '1') || 1)
+    const fonts = decodeURIComponent(response.headers.get('x-missing-fonts') ?? '')
+    const current = chatStore.state.preview
+    if (current === null || sequence !== previewSequence) {
+      URL.revokeObjectURL(url)
+      return
+    }
+    releasePreviewUrl(current)
+    chatStore.set({
+      preview: { ...current, page, pageCount, url, loading: false, error: '', missingFonts: fonts },
+    })
+  } catch (error) {
+    if (sequence !== previewSequence) return
+    const current = chatStore.state.preview
+    if (current === null) return
+    chatStore.set({
+      preview: { ...current, loading: false, error: error instanceof Error ? error.message : String(error) },
+    })
+  }
+}
+
+function stepArtifactPreview(delta) {
+  const preview = chatStore.state.preview
+  if (preview === null || preview.loading) return
+  const page = Math.min(preview.pageCount, Math.max(1, preview.page + delta))
+  if (page === preview.page) return
+  void loadArtifactPreviewPage(page)
+}
+
+function closeArtifactPreview() {
+  previewSequence += 1
+  releasePreviewUrl(chatStore.state.preview)
+  chatStore.set({ preview: null })
+}
+
+async function openArtifactFile(file, conversationId) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  try {
+    await hostJson('/api/deepseek-chat/artifact/open', { conversationId: id, file: file.relPath })
+  } catch (error) {
+    chatStore.toast(tr('artifactOpenFailed', { message: error instanceof Error ? error.message : String(error) }), 'error')
+  }
+}
+
+async function downloadArtifact(file, conversationId) {
+  const id = artifactConversationId(conversationId)
+  if (id === null) return
+  try {
+    const response = await hostFetch(
+      `/api/deepseek-chat/artifact/file?conversationId=${encodeURIComponent(id)}`
+      + `&file=${encodeURIComponent(file.relPath)}`,
+    )
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = file.name
+    document.body.appendChild(anchor)
+    // A synthetic click keeps this download from being mistaken for a second
+    // programmatic file-picker activation.
+    anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (error) {
+    chatStore.toast(tr('artifactDownloadFailed', { message: error instanceof Error ? error.message : String(error) }), 'error')
+  }
+}
+
 /* ------------------------------------------------------------------------- */
 /* Model preference                                                          */
 /* ------------------------------------------------------------------------- */
@@ -2942,9 +3187,30 @@ function clearComposer() {
 
 let pendingFrame = 0
 
+/**
+ * Mark any still-running document card as settled. The browser owns this only
+ * when the Host never sent a final frame (a stopped or broken stream); a Host
+ * message always carries the authoritative block state.
+ */
+function settleArtifactBlocks(message, status) {
+  const blocks = Array.isArray(message.blocks) ? message.blocks : []
+  let changed = false
+  const next = blocks.map((block) => {
+    if (block?.type !== 'artifact' || block.status !== 'running') return block
+    changed = true
+    return { ...block, status }
+  })
+  return changed ? { ...message, blocks: next } : message
+}
+
 function applyClientEvent(reply, event, indexes) {
   const next = reply.status === 'streaming' ? reply : { ...reply, status: 'streaming' }
   if (event === null || typeof event !== 'object') return next
+  // Document turns carry one complete block list per frame: progress rows and the
+  // final files are already host-validated, so the browser never merges deltas.
+  if (event.type === 'artifact' && Array.isArray(event.blocks)) {
+    return { ...next, blocks: event.blocks }
+  }
   if (event.type === 'message_start') {
     return {
       ...next,
@@ -3131,7 +3397,9 @@ async function runTurnStream({
           return
         }
         if (item.type === 'done') {
-          if (item.message) current = { ...item.message }
+          current = item.message
+            ? { ...item.message }
+            : settleArtifactBlocks({ ...current, status: 'done', updatedAt: Date.now() }, 'done')
           if (item.conversation) upsertSummary(item.conversation)
           finish()
           return
@@ -3140,7 +3408,10 @@ async function runTurnStream({
           const info = friendlyError(item.error)
           current = item.message
             ? { ...item.message }
-            : { ...current, status: 'error', error: item.error ?? { message: info.text }, updatedAt: Date.now() }
+            : settleArtifactBlocks(
+                { ...current, status: 'error', error: item.error ?? { message: info.text }, updatedAt: Date.now() },
+                'error',
+              )
           finish()
           const recovered = recoverUnavailableModel(item.error)
           if (!recovered) chatStore.toast(info.text, 'error')
@@ -3148,13 +3419,15 @@ async function runTurnStream({
           return
         }
         if (item.type === 'aborted') {
-          current = item.message ? { ...item.message } : { ...current, status: 'stopped', updatedAt: Date.now() }
+          current = item.message
+            ? { ...item.message }
+            : settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
           finish()
         }
       },
     })
     if (chatStore.state.streaming !== null) {
-      current = { ...current, status: 'stopped', updatedAt: Date.now() }
+      current = settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
       finish()
     }
   } catch (error) {
@@ -3163,7 +3436,7 @@ async function runTurnStream({
         restore()
         return
       }
-      current = { ...current, status: 'stopped', updatedAt: Date.now() }
+      current = settleArtifactBlocks({ ...current, status: 'stopped', updatedAt: Date.now() }, 'cancelled')
       finish()
     } else {
       const payloadInfo = error?.payload ?? { message: error instanceof Error ? error.message : String(error) }
@@ -3175,7 +3448,10 @@ async function runTurnStream({
         if (info.action === 'settings') chatStore.set({ settingsOpen: true })
         return
       }
-      current = { ...current, status: 'error', error: payloadInfo, updatedAt: Date.now() }
+      current = settleArtifactBlocks(
+        { ...current, status: 'error', error: payloadInfo, updatedAt: Date.now() },
+        'error',
+      )
       finish()
       if (!recovered) chatStore.toast(info.text, 'error')
       if (info.action === 'settings') chatStore.set({ settingsOpen: true })
@@ -3232,6 +3508,23 @@ async function sendMessage() {
     markSendInFlight(false)
     return
   }
+  const artifactTurn = state.documents === true && chatStore.state.bootData?.artifacts?.enabled === true
+  if (artifactTurn) {
+    // Chat's ordinary upload lives in the remote Files API, which Agent tools
+    // cannot read. Document mode copies the same files into the workspace first;
+    // a failure leaves the draft and attachments in the composer untouched.
+    const copies = sentAttachments.filter(item => item.file && artifactFileOf(item.name))
+    try {
+      for (const item of copies) await uploadArtifactAttachment(conversationId, item)
+    } catch (error) {
+      markSendInFlight(false)
+      chatStore.toast(
+        tr('artifactUploadFailed', { message: error instanceof Error ? error.message : String(error) }),
+        'error',
+      )
+      return
+    }
+  }
 
   const now = Date.now()
   const userMessage = {
@@ -3272,6 +3565,7 @@ async function sendMessage() {
       model: reply.model,
       effort: reply.effort,
       locale: streamLocale(),
+      ...(artifactTurn ? { artifact: true } : {}),
     },
     assistant: reply,
     initialMessages: messages,
@@ -4432,6 +4726,13 @@ const chatActions = {
   saveSettings,
   toggleThinking,
   toggleSearch,
+  toggleDocuments,
+  openArtifactPreview,
+  loadArtifactPreviewPage,
+  stepArtifactPreview,
+  closeArtifactPreview,
+  openArtifactFile,
+  downloadArtifact,
   selectModel,
   selectEffort,
   setSendKey,
@@ -8652,6 +8953,12 @@ const IconFile = props => h(IconBase, props,
   h('path', { d: 'M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5Z' }),
   h('path', { d: 'M14 3.5v5h5M8.5 13h7M8.5 16.5h5' }),
 )
+/** A document with a pencil: the composer's document-editing switch. */
+const IconDocEdit = props => h(IconBase, props,
+  h('path', { d: 'M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9l-5.5-5.5Z' }),
+  h('path', { d: 'M13.5 3.5V9H19' }),
+  h('path', { d: 'M8.6 17.4l.5-2 4-4a1.25 1.25 0 0 1 1.8 1.8l-4 4-2.3.2Z' }),
+)
 const IconImage = props => h(IconBase, props,
   h('rect', { x: 3.5, y: 4.5, width: 17, height: 15, rx: 2.5 }),
   h('circle', { cx: 8.5, cy: 9.5, r: 1.6 }),
@@ -8744,6 +9051,7 @@ const ICONS = {
   sidebar: IconSidebar,
   arrowLeft: IconArrowLeft,
   file: IconFile,
+  docEdit: IconDocEdit,
   image: IconImage,
   warning: IconWarning,
   external: IconExternal,
@@ -9460,6 +9768,24 @@ const BUILTIN_CHAT_TOOLS = [
     },
     active: state => state.settings.thinking === true,
     run: () => chatActions.toggleThinking(),
+  },
+  {
+    id: 'documents',
+    kind: 'toggle',
+    surface: 'composer',
+    icon: 'docEdit',
+    labelKey: 'documents',
+    hintKey: 'documentsHint',
+    order: 40,
+    // Document mode needs the Host's Agent bridge. An older Host omits the
+    // bootstrap block, so the switch stays in place but disabled.
+    available: state => (
+      state.bootData?.artifacts?.enabled === true
+        ? { enabled: true }
+        : { enabled: false, reasonKey: 'toolDocumentsUnavailable' }
+    ),
+    active: state => state.documents === true,
+    run: () => chatActions.toggleDocuments(),
   },
 ]
 
@@ -10184,6 +10510,111 @@ function VersionNav({ message, busy = false }) {
   )
 }
 
+const ARTIFACT_STEP_LABELS = {
+  prepare: 'artifactStepPrepare',
+  skills: 'artifactStepSkills',
+  write: 'artifactStepWrite',
+  convert: 'artifactStepConvert',
+  check: 'artifactStepCheck',
+  deliver: 'artifactStepDeliver',
+  approve: 'artifactStepApprove',
+}
+
+function artifactStatusKey(artifact) {
+  if (artifact.status === 'done') return 'artifactDone'
+  if (artifact.status === 'needs-approval') return 'artifactNeedsApproval'
+  if (artifact.status === 'cancelled') return 'artifactStopped'
+  if (artifact.status === 'error') return 'artifactFailed'
+  return 'artifactRunning'
+}
+
+function artifactTokenLabel(artifact) {
+  const input = Number(artifact.usage?.inputTokens) || 0
+  const output = Number(artifact.usage?.outputTokens) || 0
+  const total = input + output
+  if (total <= 0) return ''
+  return total < 1000 ? String(total) : `${(total / 1000).toFixed(1)}k`
+}
+
+function ArtifactStep({ step }) {
+  const t = useT()
+  const label = t(ARTIFACT_STEP_LABELS[step.id] ?? 'artifactStepWrite')
+  return h('span', { className: cx('dsc-artifact-step', `is-${step.state ?? 'pending'}`) },
+    step.state === 'done'
+      ? h(Icon, { name: 'check', size: 12 })
+      : step.state === 'active'
+        ? h(Spinner, { size: 12 })
+        : step.state === 'error'
+          ? h(Icon, { name: 'warning', size: 12 })
+          : h('span', { className: 'dsc-artifact-dot' }),
+    h('span', null, label),
+  )
+}
+
+function ArtifactFileCard({ file, conversationId }) {
+  const t = useT()
+  const extension = String(file.name).split('.').pop().toUpperCase()
+  const previewable = artifactPreviewable(file)
+  return h('div', { className: 'dsc-artifact-file', 'data-kind': file.kind ?? 'file' },
+    h('span', { className: 'dsc-artifact-file-icon' }, h(Icon, { name: 'file', size: 17 })),
+    h('span', { className: 'dsc-artifact-file-body' },
+      h('span', { className: 'dsc-artifact-file-name', title: file.relPath }, file.name),
+      h('span', { className: 'dsc-artifact-file-meta' },
+        `${extension} · ${formatSize(file.bytes)}`,
+        file.presented === true ? ` · ${t('artifactDelivered')}` : '',
+      ),
+    ),
+    h('span', { className: 'dsc-artifact-file-actions' },
+      previewable
+        ? h('button', {
+            type: 'button', className: 'dsc-artifact-action',
+            onClick: () => chatActions.openArtifactPreview(file, conversationId),
+          }, t('artifactPreview'))
+        : null,
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action',
+        onClick: () => { void chatActions.openArtifactFile(file, conversationId) },
+      }, t('artifactOpen')),
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action',
+        onClick: () => { void chatActions.downloadArtifact(file, conversationId) },
+      }, t('artifactDownload')),
+    ),
+  )
+}
+
+/** The document task card: progress rows, the error (if any), then the files. */
+function ArtifactBlock({ artifact }) {
+  const t = useT()
+  const status = artifact.status ?? 'running'
+  const tokens = artifactTokenLabel(artifact)
+  const conversationId = artifact.conversationId
+  const notice = artifact.notice ?? ''
+  return h('div', { className: cx('dsc-artifact', `is-${status}`) },
+    h('div', { className: 'dsc-artifact-head' },
+      h('span', { className: 'dsc-artifact-icon' }, h(Icon, { name: 'docEdit', size: 16 })),
+      h('span', { className: 'dsc-artifact-title' }, t(artifactStatusKey(artifact))),
+      tokens !== '' ? h('span', { className: 'dsc-artifact-usage' }, t('artifactTokens', { tokens })) : null,
+    ),
+    Array.isArray(artifact.steps) && artifact.steps.length > 0
+      ? h('div', { className: 'dsc-artifact-steps' }, artifact.steps.map(step => (
+          h(ArtifactStep, { key: step.id, step })
+        )))
+      : null,
+    Array.isArray(artifact.files) && artifact.files.length > 0
+      ? h('div', { className: 'dsc-artifact-files' }, artifact.files.map(file => (
+          h(ArtifactFileCard, { key: file.relPath, file, conversationId })
+        )))
+      : null,
+    artifact.error
+      ? h('div', { className: 'dsc-artifact-error' }, h(Icon, { name: 'warning', size: 14 }), h('span', null, artifact.error))
+      : null,
+    notice !== ''
+      ? h('div', { className: 'dsc-artifact-note' }, notice)
+      : null,
+  )
+}
+
 function AssistantMessage({ message, streaming, isLast, canRegenerate, highlighted }) {
   const t = useT()
   const [copied, setCopied] = React.useState(false)
@@ -10196,6 +10627,10 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
   const text = React.useMemo(() => messageText(message), [message])
   const { sources, indexByUrl } = React.useMemo(() => collectMessageSources(message), [message])
   const answer = React.useMemo(() => answerText(message, indexByUrl), [message, indexByUrl])
+  const artifact = React.useMemo(
+    () => (message.blocks ?? []).find(block => block?.type === 'artifact'),
+    [message],
+  )
   // A server notice the export recorded next to the answer (such as the
   // content warning on an otherwise finished reply). It is shown below the
   // answer and is deliberately not part of the answer text, the copy action or
@@ -10204,7 +10639,9 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
     block.type === 'notice' && typeof block.text === 'string' && block.text.trim() !== ''
   )), [message])
   const refused = message.stopReason === 'refusal'
-  const errorInfo = message.error ? friendlyError(message.error) : null
+  // A document card carries its own failure text; a second generic notice below
+  // it would only repeat the same message.
+  const errorInfo = message.error && artifact === undefined ? friendlyError(message.error) : null
   const showTyping = streaming && text === '' && (message.blocks ?? []).length === 0
   const liveAnswer = streaming && message.status === 'streaming'
   const canContinue = !streaming && isLast && canContinueReply(message)
@@ -10228,6 +10665,7 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
   },
     h('div', { className: 'dsc-msg-body' },
       h(ProcessPanel, { message, streaming }),
+      artifact ? h(ArtifactBlock, { artifact }) : null,
       refused
         ? h('div', { className: 'dsc-notice' }, h(Icon, { name: 'warning', size: 16 }), h('span', null, t('refused')))
         : null,
@@ -10237,7 +10675,7 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
           )
         : null,
       showTyping ? h(TypingDots, null) : null,
-      !streaming && message.status === 'stopped' && !refused
+      !streaming && message.status === 'stopped' && !refused && artifact === undefined
         ? h('div', { className: 'dsc-muted-note' }, t('stopped'))
         : null,
       errorInfo
@@ -10576,6 +11014,7 @@ function Composer() {
   const stopping = useChat(state => state.stopping)
   const auth = useChat(state => state.auth)
   const sendKey = useChat(state => state.sendKey)
+  const documents = useChat(state => state.documents)
   // Menu entries read the live store when they render; this selection only
   // decides when a capability change (settings, model, catalog) is worth a
   // composer render. Draft and stream frames are not part of it.
@@ -10670,8 +11109,8 @@ function Composer() {
             className: 'dsc-editor-field',
             value: draft,
             rows: 1,
-            placeholder: t('composerPlaceholder'),
-            'aria-label': t('composerPlaceholder'),
+            placeholder: t(documents ? 'documentsPlaceholder' : 'composerPlaceholder'),
+            'aria-label': t(documents ? 'documentsPlaceholder' : 'composerPlaceholder'),
             title: t(sendKey === 'ctrl-enter' ? (platformIsMac() ? 'newlineToSendMac' : 'newlineToSend') : 'enterToSend'),
             spellCheck: 'false',
             onChange: (event) => chatStore.set({ draft: event.target.value }),
@@ -11760,6 +12199,7 @@ function ChatRoot() {
   const archiveOpen = useChat(state => state.archiveOpen)
   const importOpen = useChat(state => state.importOpen)
   const importMemoryOpen = useChat(state => state.importMemoryOpen)
+  const preview = useChat(state => state.preview)
   const [resizing, setResizing] = React.useState(false)
   const rootRef = React.useRef(null)
   const sidebarRef = React.useRef(null)
@@ -11921,6 +12361,7 @@ function ChatRoot() {
     // The confirmation sits on top of whichever surface raised it (the archive
     // manager, a folder picker or the sidebar menu).
     confirm !== null ? h(ConfirmDialog, null) : null,
+    preview !== null ? h(ArtifactPreviewDialog, null) : null,
     menu !== null ? h(ContextMenu, null) : null,
   )
 }
@@ -13214,6 +13655,80 @@ function ConfirmDialog() {  const t = useT()
           type: 'button', className: cx('dsc-primary-button', confirm.danger && 'is-danger'),
           onClick: () => { void run() },
         }, confirm.confirmLabel || t('confirm')),
+      ),
+    ),
+  )
+}
+
+/**
+ * Read-only document preview. Office Kit renders one page as PNG in the Host, so
+ * the dialog only shows an <img>; opening the file in its native application
+ * stays available from the footer.
+ */
+function ArtifactPreviewDialog() {
+  const t = useT()
+  const preview = useChat(state => state.preview)
+  if (preview === null) return null
+  const close = () => chatActions.closeArtifactPreview()
+  const pageLabel = preview.pageCount > 1
+    ? t('artifactPreviewPage', { page: preview.page, count: preview.pageCount })
+    : ''
+  return h(ModalBackdrop, { onDismiss: close, className: 'dsc-artifact-preview' },
+    h('div', {
+      className: 'dsc-modal dsc-artifact-preview-modal',
+      role: 'dialog', 'aria-modal': 'true', 'aria-label': preview.file.name,
+    },
+      h('header', { className: 'dsc-modal-head' },
+        h('div', { className: 'dsc-artifact-preview-head' },
+          h('h2', { title: preview.file.relPath }, preview.file.name),
+          preview.missingFonts !== ''
+            ? h('p', { className: 'dsc-modal-sub' }, t('artifactPreviewMissingFonts', { fonts: preview.missingFonts }))
+            : pageLabel !== '' ? h('p', { className: 'dsc-modal-sub' }, pageLabel) : null,
+        ),
+        h('button', {
+          type: 'button', className: 'dsc-icon-button', title: t('close'), 'aria-label': t('close'),
+          autoFocus: true, onClick: close,
+        }, h(Icon, { name: 'close', size: 16 })),
+      ),
+      h('div', { className: 'dsc-artifact-preview-body' },
+        preview.loading
+          ? h('div', { className: 'dsc-artifact-preview-state' }, h(Spinner, { size: 20 }), t('loading'))
+          : preview.error !== ''
+            ? h('div', { className: 'dsc-artifact-preview-state is-error' },
+                h(Icon, { name: 'warning', size: 18 }),
+                h('span', null, t('artifactPreviewFailed', { message: preview.error })),
+              )
+            : h('img', {
+                className: 'dsc-artifact-preview-image',
+                src: preview.url,
+                alt: preview.file.name,
+                draggable: 'false',
+              }),
+      ),
+      h('footer', { className: 'dsc-modal-foot' },
+        h('span', { className: 'dsc-modal-foot-note' }, pageLabel),
+        preview.pageCount > 1
+          ? h('button', {
+              type: 'button', className: 'dsc-secondary-button',
+              disabled: preview.loading || preview.page <= 1,
+              onClick: () => chatActions.stepArtifactPreview(-1),
+            }, h(Icon, { name: 'chevronLeft', size: 14 }), t('artifactPrev'))
+          : null,
+        preview.pageCount > 1
+          ? h('button', {
+              type: 'button', className: 'dsc-secondary-button',
+              disabled: preview.loading || preview.page >= preview.pageCount,
+              onClick: () => chatActions.stepArtifactPreview(1),
+            }, t('artifactNext'), h(Icon, { name: 'chevronRight', size: 14 }))
+          : null,
+        h('button', {
+          type: 'button', className: 'dsc-secondary-button',
+          onClick: () => { void chatActions.downloadArtifact(preview.file, preview.conversationId) },
+        }, h(Icon, { name: 'continue', size: 14 }), t('artifactDownload')),
+        h('button', {
+          type: 'button', className: 'dsc-primary-button',
+          onClick: () => { void chatActions.openArtifactFile(preview.file, preview.conversationId) },
+        }, t('artifactOpen')),
       ),
     ),
   )
@@ -16580,29 +17095,44 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 /* Direct on/off controls for web search and deep thinking. They sit in the
    native 28px chip row: only the tint changes when on, so toggling never
    resizes the editor or moves the model seat. */
+/* Direct on/off controls for web search, deep thinking and document editing.
+   All three share one standard capsule: a hairline stroke, a soft tint when on,
+   and identical height, radius, padding and icon size, so toggling one never
+   moves its neighbour. Off is the neutral stroke/text pair; on is the business
+   blue stroke, tint and label. */
 .dsc-tool-toggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: var(--dsc-control-h);
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--dsc-radius-control);
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--dsc-border-strong);
+  border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsc-muted);
-  font-size: 13px;
+  font-size: 12.8px;
   line-height: 20px;
   font-weight: 500;
   white-space: nowrap;
   flex: none;
-  transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease;
+  transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease, border-color var(--dsc-fast) ease;
 }
-.dsc-tool-toggle:hover:not(:disabled) { background: var(--dsc-interactive); color: var(--dsc-text); }
+.dsc-tool-toggle:hover:not(:disabled) {
+  background: var(--dsc-hover);
+  border-color: color-mix(in srgb, var(--dsc-text) 24%, transparent);
+  color: var(--dsc-text);
+}
 .dsc-tool-toggle.is-on {
-  background: color-mix(in srgb, var(--dsc-business) 12%, transparent);
+  border-color: color-mix(in srgb, var(--dsc-business) 52%, transparent);
+  background: color-mix(in srgb, var(--dsc-business) 13%, transparent);
   color: var(--dsc-business);
 }
-.dsc-tool-toggle.is-on:hover:not(:disabled) { background: color-mix(in srgb, var(--dsc-business) 18%, transparent); }
+.dsc-tool-toggle.is-on:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--dsc-business) 68%, transparent);
+  background: color-mix(in srgb, var(--dsc-business) 19%, transparent);
+}
 .dsc-tool-toggle:disabled { opacity: 0.42; cursor: default; }
 .dsc-tool-toggle-label { overflow: hidden; text-overflow: ellipsis; }
 /* The model seat is one trigger: API name plus the current effort in the
@@ -17348,6 +17878,96 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   color: var(--dsc-warn);
 }
 
+/* ---------- document task card and preview ---------- */
+/* One card per document turn: status head, the progress rows the Agent reported,
+   the delivered files, and the failure text (if any). The palette is the Chat
+   surface's own, so light/dark follow the Harness theme automatically. */
+.dsc-artifact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--dsc-border-strong);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-layer2) 42%, transparent);
+}
+.dsc-artifact.is-error,
+.dsc-artifact.is-needs-approval {
+  border-color: color-mix(in srgb, var(--dsc-warn) 32%, transparent);
+  background: color-mix(in srgb, var(--dsc-warn) 6%, transparent);
+}
+.dsc-artifact-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dsc-artifact-icon { display: inline-flex; flex: none; color: var(--dsc-link); }
+.dsc-artifact.is-error .dsc-artifact-icon,
+.dsc-artifact.is-needs-approval .dsc-artifact-icon { color: var(--dsc-warn); }
+.dsc-artifact-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.dsc-artifact-usage { margin-left: auto; flex: none; font-size: 11px; color: var(--dsc-muted); font-variant-numeric: tabular-nums; }
+.dsc-artifact-steps { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.dsc-artifact-step { display: inline-flex; align-items: center; gap: 5px; font-size: 11.6px; line-height: 1.5; color: var(--dsc-muted); }
+.dsc-artifact-step.is-active { color: var(--dsc-link); }
+.dsc-artifact-step.is-done { color: var(--dsc-text); }
+.dsc-artifact-step.is-error { color: var(--dsc-warn); }
+.dsc-artifact-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.45; }
+.dsc-artifact-files { display: flex; flex-direction: column; gap: 6px; }
+.dsc-artifact-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dsc-border);
+  border-radius: 10px;
+  background: var(--dsc-layer);
+}
+.dsc-artifact-file-icon { display: inline-flex; flex: none; color: var(--dsc-link); }
+.dsc-artifact-file[data-kind="excel"] .dsc-artifact-file-icon { color: var(--dsc-success); }
+.dsc-artifact-file[data-kind="slides"] .dsc-artifact-file-icon { color: var(--dsc-warn); }
+.dsc-artifact-file[data-kind="pdf"] .dsc-artifact-file-icon { color: var(--dsc-error); }
+.dsc-artifact-file-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dsc-artifact-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.6px; font-weight: 560; }
+.dsc-artifact-file-meta { font-size: 10.8px; color: var(--dsc-muted); }
+.dsc-artifact-file-actions { display: flex; flex: none; gap: 2px; }
+.dsc-artifact-action {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsc-link);
+  font-size: 11.6px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background var(--dsc-fast) ease;
+}
+.dsc-artifact-action:hover { background: var(--dsc-brand-soft); }
+.dsc-artifact-error { display: flex; align-items: flex-start; gap: 7px; font-size: 11.8px; line-height: 1.55; color: var(--dsc-warn); }
+.dsc-artifact-error .dsc-icon { flex: none; margin-top: 1px; }
+.dsc-artifact-note { font-size: 11.5px; color: var(--dsc-muted); }
+.dsc-artifact-preview-modal { width: min(920px, 100%); height: min(86vh, 900px); }
+.dsc-artifact-preview-head { min-width: 0; }
+.dsc-artifact-preview-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-artifact-preview-body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background: color-mix(in srgb, var(--dsc-text) 4%, var(--dsc-layer2));
+}
+.dsc-artifact-preview-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--dsc-bg);
+  box-shadow: var(--dsc-shadow-soft);
+}
+.dsc-artifact-preview-state { display: flex; align-items: center; gap: 9px; color: var(--dsc-muted); font-size: 12.6px; }
+.dsc-artifact-preview-state.is-error { color: var(--dsc-warn); }
+
 /* ---------- long-term memory ---------- */
 .dsc-settings-tabs { display: flex; gap: 2px; padding: 12px 20px 0; }
 .dsc-settings-tab { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dsc-muted); font-size: 12.2px; font-weight: 560; transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease; }
@@ -17541,7 +18161,7 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 }
 @media (max-width: 620px) {
   .dsc-model-trigger { max-width: 188px; }
-  .dsc-tool-toggle { width: var(--dsc-control-h); padding: 0; justify-content: center; }
+  .dsc-tool-toggle { width: 30px; height: 30px; padding: 0; justify-content: center; }
   .dsc-tool-toggle-label { display: none; }
   .dsc-composer-bar { padding: 2px 6px 6px; gap: 6px; }
   .dsc-composer-left { gap: 6px; }
@@ -17563,6 +18183,14 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   .dsc-modal-body { padding: 14px 14px 16px; }
   .dsc-modal-head { padding: 14px 14px 12px; }
   .dsc-modal-foot { padding: 10px 14px 14px; }
+  /* Narrow windows: the artifact card keeps its head on one line, stacks the
+     file card actions under the name, and the preview uses the whole sheet. */
+  .dsc-artifact { padding: 10px 11px; }
+  .dsc-artifact-file { flex-wrap: wrap; }
+  .dsc-artifact-file-actions { width: 100%; justify-content: flex-end; }
+  .dsc-artifact-preview-modal { width: 100%; height: 92vh; }
+  .dsc-artifact-preview-body { padding: 8px; }
+  .dsc-artifact-preview .dsc-modal-foot { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dsc-root *, .dsc-root *::before, .dsc-root *::after,
@@ -17657,6 +18285,8 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     joinWorkspacePath,
     isAbsoluteWorkspacePath,
     AssistantMessage,
+    ArtifactBlock,
+    ArtifactPreviewDialog,
     UserMessage,
     UserMessageEditor,
     VersionNav,

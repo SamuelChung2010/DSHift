@@ -509,6 +509,111 @@ function VersionNav({ message, busy = false }) {
   )
 }
 
+const ARTIFACT_STEP_LABELS = {
+  prepare: 'artifactStepPrepare',
+  skills: 'artifactStepSkills',
+  write: 'artifactStepWrite',
+  convert: 'artifactStepConvert',
+  check: 'artifactStepCheck',
+  deliver: 'artifactStepDeliver',
+  approve: 'artifactStepApprove',
+}
+
+function artifactStatusKey(artifact) {
+  if (artifact.status === 'done') return 'artifactDone'
+  if (artifact.status === 'needs-approval') return 'artifactNeedsApproval'
+  if (artifact.status === 'cancelled') return 'artifactStopped'
+  if (artifact.status === 'error') return 'artifactFailed'
+  return 'artifactRunning'
+}
+
+function artifactTokenLabel(artifact) {
+  const input = Number(artifact.usage?.inputTokens) || 0
+  const output = Number(artifact.usage?.outputTokens) || 0
+  const total = input + output
+  if (total <= 0) return ''
+  return total < 1000 ? String(total) : `${(total / 1000).toFixed(1)}k`
+}
+
+function ArtifactStep({ step }) {
+  const t = useT()
+  const label = t(ARTIFACT_STEP_LABELS[step.id] ?? 'artifactStepWrite')
+  return h('span', { className: cx('dsc-artifact-step', `is-${step.state ?? 'pending'}`) },
+    step.state === 'done'
+      ? h(Icon, { name: 'check', size: 12 })
+      : step.state === 'active'
+        ? h(Spinner, { size: 12 })
+        : step.state === 'error'
+          ? h(Icon, { name: 'warning', size: 12 })
+          : h('span', { className: 'dsc-artifact-dot' }),
+    h('span', null, label),
+  )
+}
+
+function ArtifactFileCard({ file, conversationId }) {
+  const t = useT()
+  const extension = String(file.name).split('.').pop().toUpperCase()
+  const previewable = artifactPreviewable(file)
+  return h('div', { className: 'dsc-artifact-file', 'data-kind': file.kind ?? 'file' },
+    h('span', { className: 'dsc-artifact-file-icon' }, h(Icon, { name: 'file', size: 17 })),
+    h('span', { className: 'dsc-artifact-file-body' },
+      h('span', { className: 'dsc-artifact-file-name', title: file.relPath }, file.name),
+      h('span', { className: 'dsc-artifact-file-meta' },
+        `${extension} · ${formatSize(file.bytes)}`,
+        file.presented === true ? ` · ${t('artifactDelivered')}` : '',
+      ),
+    ),
+    h('span', { className: 'dsc-artifact-file-actions' },
+      previewable
+        ? h('button', {
+            type: 'button', className: 'dsc-artifact-action',
+            onClick: () => chatActions.openArtifactPreview(file, conversationId),
+          }, t('artifactPreview'))
+        : null,
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action',
+        onClick: () => { void chatActions.openArtifactFile(file, conversationId) },
+      }, t('artifactOpen')),
+      h('button', {
+        type: 'button', className: 'dsc-artifact-action',
+        onClick: () => { void chatActions.downloadArtifact(file, conversationId) },
+      }, t('artifactDownload')),
+    ),
+  )
+}
+
+/** The document task card: progress rows, the error (if any), then the files. */
+function ArtifactBlock({ artifact }) {
+  const t = useT()
+  const status = artifact.status ?? 'running'
+  const tokens = artifactTokenLabel(artifact)
+  const conversationId = artifact.conversationId
+  const notice = artifact.notice ?? ''
+  return h('div', { className: cx('dsc-artifact', `is-${status}`) },
+    h('div', { className: 'dsc-artifact-head' },
+      h('span', { className: 'dsc-artifact-icon' }, h(Icon, { name: 'docEdit', size: 16 })),
+      h('span', { className: 'dsc-artifact-title' }, t(artifactStatusKey(artifact))),
+      tokens !== '' ? h('span', { className: 'dsc-artifact-usage' }, t('artifactTokens', { tokens })) : null,
+    ),
+    Array.isArray(artifact.steps) && artifact.steps.length > 0
+      ? h('div', { className: 'dsc-artifact-steps' }, artifact.steps.map(step => (
+          h(ArtifactStep, { key: step.id, step })
+        )))
+      : null,
+    Array.isArray(artifact.files) && artifact.files.length > 0
+      ? h('div', { className: 'dsc-artifact-files' }, artifact.files.map(file => (
+          h(ArtifactFileCard, { key: file.relPath, file, conversationId })
+        )))
+      : null,
+    artifact.error
+      ? h('div', { className: 'dsc-artifact-error' }, h(Icon, { name: 'warning', size: 14 }), h('span', null, artifact.error))
+      : null,
+    notice !== ''
+      ? h('div', { className: 'dsc-artifact-note' }, notice)
+      : null,
+  )
+}
+
 function AssistantMessage({ message, streaming, isLast, canRegenerate, highlighted }) {
   const t = useT()
   const [copied, setCopied] = React.useState(false)
@@ -521,6 +626,10 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
   const text = React.useMemo(() => messageText(message), [message])
   const { sources, indexByUrl } = React.useMemo(() => collectMessageSources(message), [message])
   const answer = React.useMemo(() => answerText(message, indexByUrl), [message, indexByUrl])
+  const artifact = React.useMemo(
+    () => (message.blocks ?? []).find(block => block?.type === 'artifact'),
+    [message],
+  )
   // A server notice the export recorded next to the answer (such as the
   // content warning on an otherwise finished reply). It is shown below the
   // answer and is deliberately not part of the answer text, the copy action or
@@ -529,7 +638,9 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
     block.type === 'notice' && typeof block.text === 'string' && block.text.trim() !== ''
   )), [message])
   const refused = message.stopReason === 'refusal'
-  const errorInfo = message.error ? friendlyError(message.error) : null
+  // A document card carries its own failure text; a second generic notice below
+  // it would only repeat the same message.
+  const errorInfo = message.error && artifact === undefined ? friendlyError(message.error) : null
   const showTyping = streaming && text === '' && (message.blocks ?? []).length === 0
   const liveAnswer = streaming && message.status === 'streaming'
   const canContinue = !streaming && isLast && canContinueReply(message)
@@ -553,6 +664,7 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
   },
     h('div', { className: 'dsc-msg-body' },
       h(ProcessPanel, { message, streaming }),
+      artifact ? h(ArtifactBlock, { artifact }) : null,
       refused
         ? h('div', { className: 'dsc-notice' }, h(Icon, { name: 'warning', size: 16 }), h('span', null, t('refused')))
         : null,
@@ -562,7 +674,7 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
           )
         : null,
       showTyping ? h(TypingDots, null) : null,
-      !streaming && message.status === 'stopped' && !refused
+      !streaming && message.status === 'stopped' && !refused && artifact === undefined
         ? h('div', { className: 'dsc-muted-note' }, t('stopped'))
         : null,
       errorInfo
@@ -901,6 +1013,7 @@ function Composer() {
   const stopping = useChat(state => state.stopping)
   const auth = useChat(state => state.auth)
   const sendKey = useChat(state => state.sendKey)
+  const documents = useChat(state => state.documents)
   // Menu entries read the live store when they render; this selection only
   // decides when a capability change (settings, model, catalog) is worth a
   // composer render. Draft and stream frames are not part of it.
@@ -995,8 +1108,8 @@ function Composer() {
             className: 'dsc-editor-field',
             value: draft,
             rows: 1,
-            placeholder: t('composerPlaceholder'),
-            'aria-label': t('composerPlaceholder'),
+            placeholder: t(documents ? 'documentsPlaceholder' : 'composerPlaceholder'),
+            'aria-label': t(documents ? 'documentsPlaceholder' : 'composerPlaceholder'),
             title: t(sendKey === 'ctrl-enter' ? (platformIsMac() ? 'newlineToSendMac' : 'newlineToSend') : 'enterToSend'),
             spellCheck: 'false',
             onChange: (event) => chatStore.set({ draft: event.target.value }),
@@ -2085,6 +2198,7 @@ function ChatRoot() {
   const archiveOpen = useChat(state => state.archiveOpen)
   const importOpen = useChat(state => state.importOpen)
   const importMemoryOpen = useChat(state => state.importMemoryOpen)
+  const preview = useChat(state => state.preview)
   const [resizing, setResizing] = React.useState(false)
   const rootRef = React.useRef(null)
   const sidebarRef = React.useRef(null)
@@ -2246,6 +2360,7 @@ function ChatRoot() {
     // The confirmation sits on top of whichever surface raised it (the archive
     // manager, a folder picker or the sidebar menu).
     confirm !== null ? h(ConfirmDialog, null) : null,
+    preview !== null ? h(ArtifactPreviewDialog, null) : null,
     menu !== null ? h(ContextMenu, null) : null,
   )
 }
