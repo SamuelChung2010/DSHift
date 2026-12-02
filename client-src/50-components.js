@@ -1572,15 +1572,17 @@ function AgentBrandName() {
       const rowRect = row?.getBoundingClientRect?.() ?? null
       const triggerRect = trigger.getBoundingClientRect()
       // Follow the native sidebar's own width (the row spans it) instead of a
-      // fixed cap, so dragging the sidebar resizes the menu with it.
-      const width = Math.max(160, Math.round((rowRect?.width ?? 280) - 16))
-      const left = Math.max(8, Math.round((rowRect?.left ?? triggerRect.left) + 8))
+      // fixed cap, so dragging the sidebar resizes the menu with it. A 4px inset
+      // keeps the initial card visibly wider without covering the resize handle.
+      const inset = 4
+      const width = Math.max(160, Math.round((rowRect?.width ?? 280) - inset * 2))
+      const left = Math.max(inset, Math.round((rowRect?.left ?? triggerRect.left) + inset))
       setAnchor({
         // Start at the brand row's own bottom so the taller panel covers the
         // native New Session button underneath instead of leaving its top edge
         // visible in a gap.
         top: Math.round(rowRect?.bottom ?? triggerRect.bottom),
-        left: Math.min(left, Math.max(8, (window.innerWidth || 0) - width - 8)),
+        left: Math.min(left, Math.max(inset, (window.innerWidth || 0) - width - inset)),
         width,
       })
     }
