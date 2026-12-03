@@ -38,6 +38,10 @@ The shared `Chat | Agent` switch moves between two views in the same window. Cha
 
 When the discussion is ready, click **Hand off to Agent**. DSHift turns it into an editable task brief, lets you pick or create a Harness workspace, then opens a real Agent session with that brief as the first prompt.
 
+### Document editing
+
+Turn on **Documents** in the Chat composer to create or edit Word, Excel, and PowerPoint files, or to generate a PDF. Track progress and send additional instructions while the task runs. When it finishes, open or download the files from chat, or preview supported formats.
+
 ### Long-term memory and migration
 
 Cross-conversation memory is stored locally, separately from chat history. Long-term memory is on by default, and **automatic extraction is off by default**. You can enable extraction in **Chat settings**. DSHift supports relevance-based memory injection, Memory Summary, Ask or Update, and imports from ChatGPT / Claude / Gemini. Turning off long-term memory stops retrieval, injection, and extraction.

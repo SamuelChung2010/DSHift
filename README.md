@@ -38,6 +38,10 @@ dsh plugin add github:SamuelChung2010/DSHift
 
 在 Chat 里讨论完需求，点击「交给 Agent」。DSHift 会把对话整理成可编辑的任务说明，选择或新建 Harness 工作区后创建真实 Agent 会话，并把说明作为首条提示提交。不需要手工复制上下文。
 
+### 文档编辑
+
+在 Chat 输入框开启「文档编辑」，即可创建或修改 Word、Excel 和 PowerPoint 文件，也能生成 PDF。任务运行时可以查看进度、追加要求。完成后可在聊天里打开或下载文件，也可以预览受支持的格式。
+
 ### 长期记忆与跨平台迁移
 
 跨会话记忆与聊天记录分开保存在本机。长期记忆默认开启，**自动提取默认关闭**，可在 **Chat 设置 → 长期记忆** 中按需开启自动提取。支持按问题相关度注入记忆、Memory Summary、Ask or Update，以及从 ChatGPT / Claude / Gemini 导入已有记忆。关闭长期记忆总开关后，检索、注入和自动提取全部停止。
