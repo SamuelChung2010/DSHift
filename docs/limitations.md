@@ -8,7 +8,7 @@ DSHift 仍是 beta。本文列出兼容性、功能边界、性能测试范围�
 - **Web 端尚未验证**；浏览器首次加载或插件更新后可能提示刷新。
 - 性能基准只在 Windows 11 + Chrome 158 headless 上完成；macOS、Electron 桌面窗口内的绝对延迟未单独测量。
 - 本插件不是 DeepSeek 官方产品，也不代表 DeepSeek 的官方推荐或支持。
-- 内部包名保持 `@local/deepseek-chat-mode`，数据目录保持 `$DSH_HOME/deepseek-chat/`，以兼容既有安装和历史。
+- npm 包名为 `dshift`；数据目录保持 `$DSH_HOME/deepseek-chat/`，与包名无关，已有历史不受影响。
 
 ## 功能边界
 

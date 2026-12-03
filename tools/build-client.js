@@ -30,7 +30,7 @@ const body = parts.map((name) => {
 }).join('\n\n')
 
 const output = `window.__ModuleLoader__.load({
-  id: '@local/deepseek-chat-mode',
+  id: 'dshift',
   factory(require) {
     const React = require('react')
     const h = React.createElement

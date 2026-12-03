@@ -4,7 +4,7 @@
 
 ## 总览
 
-DSHift 是一个 DSH 插件包，内部包名保持 `@local/deepseek-chat-mode`（兼容既有安装与数据路径），对外名称是 **DSHift**。
+DSHift 是一个 DSH 插件包，npm 包名 `dshift`，对外名称是 **DSHift**；数据目录仍为 `$DSH_HOME/deepseek-chat/`，与包名无关。
 
 ```text
 index.js                  Host 插件入口（apply / 路由注册 / 生命周期）
