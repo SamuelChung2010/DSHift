@@ -75,7 +75,7 @@ node tools/check-memory-client.js  # 跨平台记忆导出提示词与本地解�
 ```json
 {
   "dependencies": {
-    "dshift": "link:C:/path/to/DSHift"
+    "@samuelchung2010/dshift": "link:C:/path/to/DSHift"
   }
 }
 ```

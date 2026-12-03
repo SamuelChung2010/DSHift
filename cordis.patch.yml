@@ -1,6 +1,6 @@
 - insert:
     - id: deepseek-chat-mode
-      name: 'dshift'
+      name: '@samuelchung2010/dshift'
       config: {}
     # Document mode's Agent preset. The Chat Host creates one Session per Chat
     # conversation with its cwd set to that conversation's workspace, using this
