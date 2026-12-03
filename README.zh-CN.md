@@ -13,6 +13,10 @@ DSHift 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)�
 ## 快速开始
 
 ```sh
+# 从 npm 安装（推荐）
+dsh plugin add @samuelchung2010/dshift
+
+# 或从 GitHub 安装 main 分支最新代码
 dsh plugin add github:SamuelChung2010/DSHift
 ```
 

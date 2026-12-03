@@ -13,6 +13,10 @@ DSHift adds a native **DeepSeek Chat mode** alongside Agent mode in [DeepSeek Ha
 ## Quick start
 
 ```sh
+# From npm (recommended)
+dsh plugin add @samuelchung2010/dshift
+
+# Or install the latest main branch from GitHub
 dsh plugin add github:SamuelChung2010/DSHift
 ```
 
