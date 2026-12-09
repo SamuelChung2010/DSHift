@@ -1782,6 +1782,65 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   font-size: 12.2px;
 }
 .dsc-auth-banner span { flex: 1; }
+/* Voice input feedback sits above the composer like the auth banner: it never
+   replaces the draft and never blocks typing. */
+.dsc-voice-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 788px;
+  margin: 0 auto 8px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--dsc-error) 22%, var(--dsc-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-error) 6%, var(--dsc-layer));
+  color: var(--dsc-text);
+  font-size: 12.2px;
+  flex-wrap: wrap;
+}
+.dsc-voice-banner.is-error {
+  border-color: color-mix(in srgb, var(--dsc-warn) 28%, var(--dsc-border));
+  background: color-mix(in srgb, var(--dsc-warn) 7%, var(--dsc-layer));
+  color: var(--dsc-warn);
+}
+.dsc-voice-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dsc-error);
+  animation: dsc-voice-pulse 1.4s ease-in-out infinite;
+}
+.dsc-voice-message {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-voice-banner.is-error .dsc-voice-message { white-space: normal; }
+.dsc-voice-timer {
+  flex: none;
+  color: var(--dsc-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.dsc-voice-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.dsc-voice-action {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsc-voice-action:hover { background: var(--dsc-interactive); }
+@keyframes dsc-voice-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.82); }
+}
 /* One native surface owns the border, the fill and the elevation. The editor
    inside is a bare transparent field: no second rectangle, no focus glow. The
    focus state is intentionally quiet — Harness does not paint a ring around
@@ -2191,6 +2250,32 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 .dsc-send-button:not(.is-idle):hover { background: var(--dsc-primary-action-hover); }
 .dsc-send-button.is-idle { opacity: 0.4; cursor: default; }
 .dsc-stop-button:hover { background: var(--dsc-primary-action-hover); }
+.dsc-voice-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsc-muted);
+  transform: translateY(-2px);
+  cursor: pointer;
+  transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease, opacity var(--dsc-fast) ease;
+}
+.dsc-voice-button:hover { background: var(--dsc-interactive); color: var(--dsc-text); }
+.dsc-voice-button.is-recording {
+  background: color-mix(in srgb, var(--dsc-error) 13%, transparent);
+  color: var(--dsc-error);
+}
+.dsc-voice-button.is-recording:hover {
+  background: color-mix(in srgb, var(--dsc-error) 20%, transparent);
+}
+.dsc-voice-button.is-busy { cursor: progress; opacity: 0.75; }
 .dsc-drop-mask {
   position: absolute;
   inset: 0;
@@ -3035,6 +3120,7 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   .dsc-composer-bar { padding: 2px 6px 6px; gap: 6px; }
   .dsc-composer-left { gap: 6px; }
   .dsc-composer-right { gap: 6px; }
+  .dsc-voice-button { width: 30px; height: 30px; }
   .dsc-header-title { display: none; }
   .dsc-thread { padding: 16px 12px 8px; }
   .dsc-composer-wrap { padding: 4px 10px 8px; }

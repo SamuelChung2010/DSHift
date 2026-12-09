@@ -131,6 +131,12 @@ const chatStore = {
     bootError: '',
     bootData: null,
     auth: null,
+    // Voice input capability from the Host. `configured` only says whether a
+    // Bearer API key exists; the key itself never leaves the Host.
+    asr: null,
+    // One transient voice-input phase shared by the microphone button and the
+    // recording banner. `null` means idle; nothing here is persisted.
+    voice: null,
     settings: { authMode: 'auto', thinking: false, search: false, systemPrompt: '' },
     // Model catalog and preferences, filled from the Host bootstrap. The
     // fallback keeps the composer usable while an older Host half answers.
@@ -857,6 +863,12 @@ async function ensureBoot(force = false) {
         conversations: data.conversations ?? [],
         folders: Array.isArray(data.folders) ? data.folders : [],
         workspaces: Array.isArray(data.workspaces) ? data.workspaces : [],
+        asr: data.asr ?? {
+          enabled: true,
+          configured: data.auth?.chatKeyConfigured === true || data.auth?.dshKeyConfigured === true,
+          maxSeconds: 120,
+          maxBytes: 8 * 1024 * 1024,
+        },
         limits: normalizeLimits(data.limits),
       })
       // A signed-out account has no display name: stop showing the last one.
@@ -1889,15 +1901,30 @@ function forgetDraft(id) {
   draftStash.delete(id ?? '__new__')
 }
 
+/** Whether a saved key makes voice input usable, without reading the key. */
+function asrConfiguredFromAuth(auth) {
+  return auth?.chatKeyConfigured === true || auth?.dshKeyConfigured === true
+}
+
 async function saveKey(key) {
   const data = await hostJson('/api/deepseek-chat/key', { key })
-  chatStore.set({ auth: data.auth })
+  chatStore.set({
+    auth: data.auth,
+    asr: chatStore.state.asr === null
+      ? null
+      : { ...chatStore.state.asr, configured: asrConfiguredFromAuth(data.auth) },
+  })
   chatStore.toast(tr('keySaved'), 'success')
 }
 
 async function clearKey() {
   const data = await hostJson('/api/deepseek-chat/key', { clear: true })
-  chatStore.set({ auth: data.auth })
+  chatStore.set({
+    auth: data.auth,
+    asr: chatStore.state.asr === null
+      ? null
+      : { ...chatStore.state.asr, configured: asrConfiguredFromAuth(data.auth) },
+  })
   chatStore.toast(tr('keyCleared'), 'success')
 }
 

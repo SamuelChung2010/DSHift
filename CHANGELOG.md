@@ -2,6 +2,12 @@
 
 DSHift 的版本变更记录。每个版本都对应一个 GitHub Release，安装包、校验和与验证记录见链接。
 
+## 未发布
+
+### 新增
+
+- **语音输入**：输入框右侧新增麦克风按钮，点击录音、再次点击停止。浏览器用 MediaRecorder 采集并转为 16 kHz 单声道 PCM16 WAV，经 Host 代理调用 DeepSeek `/v1/tools/asr` 转写；结果插入草稿光标处，不覆盖已有文字、不自动发送。录音期间显示计时与取消，识别期间显示状态；切换会话或模式会中止任务并释放麦克风。语音识别只使用 API Key，不接受 DSH 账号令牌。
+
 ## v0.3.0 — 2026-12-03
 
 [GitHub Release](https://github.com/SamuelChung2010/DSHift/releases/tag/v0.3.0)

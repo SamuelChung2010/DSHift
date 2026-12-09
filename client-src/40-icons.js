@@ -151,6 +151,12 @@ const IconImport = props => h(IconBase, props,
   h('path', { d: 'M12 3.5v9.5M8.2 9.4l3.8 3.8 3.8-3.8' }),
   h('path', { d: 'M4.5 14.5v2.8A2.7 2.7 0 0 0 7.2 20h9.6a2.7 2.7 0 0 0 2.7-2.7v-2.8' }),
 )
+/** Outline microphone: the same quiet weight as the native composer icons. */
+const IconMicrophone = props => h(IconBase, props,
+  h('rect', { x: 9, y: 3.2, width: 6, height: 10.2, rx: 3 }),
+  h('path', { d: 'M5.8 10.8a6.2 6.2 0 0 0 12.4 0' }),
+  h('path', { d: 'M12 17v3.2M9.2 20.2h5.6' }),
+)
 
 const ICONS = {
   plus: IconPlus,
@@ -192,6 +198,7 @@ const ICONS = {
   archive: IconArchive,
   continue: IconArrowDownToLine,
   import: IconImport,
+  microphone: IconMicrophone,
 }
 
 function Icon({ name, size = 18, className = '' }) {

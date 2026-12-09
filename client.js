@@ -47,6 +47,32 @@ const DICT_ZH = {
   chatRunning: '正在生成',
   chatUnread: '有新内容',
   backgroundGenerating: '另一个会话正在生成，完成后可继续发送',
+  voiceStart: '语音输入',
+  voiceRecording: '正在录音',
+  voiceRequesting: '正在请求麦克风…',
+  voiceTranscribing: '正在识别…',
+  voiceStop: '停止录音',
+  voiceCancel: '取消语音输入',
+  voiceClose: '关闭',
+  voiceSettings: '打开设置',
+  voiceNotConfigured: '未配置 DeepSeek API Key。语音输入需要 API Key，不能使用账号登录令牌。',
+  voicePermissionDenied: '麦克风权限被拒绝，请在浏览器设置中允许麦克风访问。',
+  voiceMicMissing: '没有找到可用的麦克风。',
+  voiceMicBusy: '麦克风正被其他应用占用。',
+  voiceUnsupported: '当前浏览器不支持录音。',
+  voiceInsecure: '语音输入需要 HTTPS 或 localhost 环境。',
+  voiceTooLarge: '录音过大，无法识别。',
+  voiceEmpty: '没有录到声音，请重试。',
+  voiceInterrupted: '录音被中断，请重试。',
+  voiceFailed: '语音识别失败：{message}',
+  voiceApiAuth: 'DeepSeek API Key 无效或已过期，请在设置中检查。',
+  voiceApiBalance: 'DeepSeek 账户余额不足，无法完成语音识别。',
+  voiceApiBusy: '语音识别服务繁忙，请稍后重试。',
+  voiceApiTimeout: '语音识别超时，请稍后重试。',
+  voiceApiNetwork: '无法连接语音识别服务，请检查网络。',
+  voiceApiInvalid: '录音格式不受支持，请重试。',
+  voiceApiUnavailable: '当前 DeepSeek 服务未提供语音识别。',
+  voiceApiEmpty: '没有识别到语音内容，请重试。',
   deepThink: '深度思考',
   webSearch: '联网搜索',
   disclaimer: '内容由 AI 生成，请仔细甄别',
@@ -635,6 +661,32 @@ const DICT_EN = {
   chatRunning: 'Generating',
   chatUnread: 'New activity',
   backgroundGenerating: 'Another conversation is generating; you can send when it finishes.',
+  voiceStart: 'Voice input',
+  voiceRecording: 'Recording',
+  voiceRequesting: 'Requesting microphone…',
+  voiceTranscribing: 'Transcribing…',
+  voiceStop: 'Stop recording',
+  voiceCancel: 'Cancel voice input',
+  voiceClose: 'Close',
+  voiceSettings: 'Open settings',
+  voiceNotConfigured: 'No DeepSeek API key is configured. Voice input needs an API key and cannot use the account sign-in token.',
+  voicePermissionDenied: 'Microphone access was denied. Allow it in your browser settings.',
+  voiceMicMissing: 'No microphone was found.',
+  voiceMicBusy: 'The microphone is in use by another application.',
+  voiceUnsupported: 'This browser does not support recording.',
+  voiceInsecure: 'Voice input requires HTTPS or localhost.',
+  voiceTooLarge: 'The recording is too large to transcribe.',
+  voiceEmpty: 'No audio was captured. Please try again.',
+  voiceInterrupted: 'Recording was interrupted. Please try again.',
+  voiceFailed: 'Transcription failed: {message}',
+  voiceApiAuth: 'The DeepSeek API key is invalid or expired. Check it in settings.',
+  voiceApiBalance: 'The DeepSeek account balance is insufficient for transcription.',
+  voiceApiBusy: 'The transcription service is busy. Please try again later.',
+  voiceApiTimeout: 'Transcription timed out. Please try again.',
+  voiceApiNetwork: 'Could not reach the transcription service. Check your network.',
+  voiceApiInvalid: 'The recording format is not supported. Please try again.',
+  voiceApiUnavailable: 'This DeepSeek service does not provide speech recognition.',
+  voiceApiEmpty: 'No speech was recognized. Please try again.',
   deepThink: 'Deep thinking',
   webSearch: 'Web search',
   disclaimer: 'AI-generated content may be inaccurate. Please verify.',
@@ -1316,6 +1368,12 @@ const chatStore = {
     bootError: '',
     bootData: null,
     auth: null,
+    // Voice input capability from the Host. `configured` only says whether a
+    // Bearer API key exists; the key itself never leaves the Host.
+    asr: null,
+    // One transient voice-input phase shared by the microphone button and the
+    // recording banner. `null` means idle; nothing here is persisted.
+    voice: null,
     settings: { authMode: 'auto', thinking: false, search: false, systemPrompt: '' },
     // Model catalog and preferences, filled from the Host bootstrap. The
     // fallback keeps the composer usable while an older Host half answers.
@@ -2042,6 +2100,12 @@ async function ensureBoot(force = false) {
         conversations: data.conversations ?? [],
         folders: Array.isArray(data.folders) ? data.folders : [],
         workspaces: Array.isArray(data.workspaces) ? data.workspaces : [],
+        asr: data.asr ?? {
+          enabled: true,
+          configured: data.auth?.chatKeyConfigured === true || data.auth?.dshKeyConfigured === true,
+          maxSeconds: 120,
+          maxBytes: 8 * 1024 * 1024,
+        },
         limits: normalizeLimits(data.limits),
       })
       // A signed-out account has no display name: stop showing the last one.
@@ -3074,15 +3138,30 @@ function forgetDraft(id) {
   draftStash.delete(id ?? '__new__')
 }
 
+/** Whether a saved key makes voice input usable, without reading the key. */
+function asrConfiguredFromAuth(auth) {
+  return auth?.chatKeyConfigured === true || auth?.dshKeyConfigured === true
+}
+
 async function saveKey(key) {
   const data = await hostJson('/api/deepseek-chat/key', { key })
-  chatStore.set({ auth: data.auth })
+  chatStore.set({
+    auth: data.auth,
+    asr: chatStore.state.asr === null
+      ? null
+      : { ...chatStore.state.asr, configured: asrConfiguredFromAuth(data.auth) },
+  })
   chatStore.toast(tr('keySaved'), 'success')
 }
 
 async function clearKey() {
   const data = await hostJson('/api/deepseek-chat/key', { clear: true })
-  chatStore.set({ auth: data.auth })
+  chatStore.set({
+    auth: data.auth,
+    asr: chatStore.state.asr === null
+      ? null
+      : { ...chatStore.state.asr, configured: asrConfiguredFromAuth(data.auth) },
+  })
   chatStore.toast(tr('keyCleared'), 'success')
 }
 
@@ -9156,6 +9235,12 @@ const IconImport = props => h(IconBase, props,
   h('path', { d: 'M12 3.5v9.5M8.2 9.4l3.8 3.8 3.8-3.8' }),
   h('path', { d: 'M4.5 14.5v2.8A2.7 2.7 0 0 0 7.2 20h9.6a2.7 2.7 0 0 0 2.7-2.7v-2.8' }),
 )
+/** Outline microphone: the same quiet weight as the native composer icons. */
+const IconMicrophone = props => h(IconBase, props,
+  h('rect', { x: 9, y: 3.2, width: 6, height: 10.2, rx: 3 }),
+  h('path', { d: 'M5.8 10.8a6.2 6.2 0 0 0 12.4 0' }),
+  h('path', { d: 'M12 17v3.2M9.2 20.2h5.6' }),
+)
 
 const ICONS = {
   plus: IconPlus,
@@ -9197,6 +9282,7 @@ const ICONS = {
   archive: IconArchive,
   continue: IconArrowDownToLine,
   import: IconImport,
+  microphone: IconMicrophone,
 }
 
 function Icon({ name, size = 18, className = '' }) {
@@ -10127,6 +10213,621 @@ function ToolsMenu() {
       )
       : null,
   )
+}
+
+/* ---- 49-voice.js ---- */
+/**
+ * Voice input: click-to-record microphone capture, browser-side resampling to
+ * the canonical 16 kHz mono PCM16 WAV, and a Host-proxied transcript.
+ *
+ * The recording never leaves the browser as a file and is never persisted. The
+ * API key stays on the Host; this half only sees `{ configured, maxSeconds }`.
+ */
+
+const VOICE_FALLBACK_SECONDS = 120
+const VOICE_FALLBACK_BYTES = 8 * 1024 * 1024
+
+function formatVoiceClock(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
+/** Encode mono float samples as the canonical WAV the Host validates. */
+function encodeVoiceWave(samples) {
+  const bytes = new Uint8Array(44 + samples.length * 2)
+  const view = new DataView(bytes.buffer)
+  const text = (at, value) => {
+    for (let index = 0; index < value.length; index += 1) bytes[at + index] = value.charCodeAt(index)
+  }
+  text(0, 'RIFF')
+  view.setUint32(4, bytes.length - 8, true)
+  text(8, 'WAVE')
+  text(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, 16000, true)
+  view.setUint32(28, 32000, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  text(36, 'data')
+  view.setUint32(40, samples.length * 2, true)
+  for (let index = 0; index < samples.length; index += 1) {
+    const sample = Number.isFinite(samples[index]) ? Math.max(-1, Math.min(1, samples[index])) : 0
+    view.setInt16(44 + index * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true)
+  }
+  return bytes
+}
+
+class VoiceRecordingError extends Error {
+  constructor(kind, cause) {
+    super(kind, cause === undefined ? undefined : { cause })
+    this.name = 'VoiceRecordingError'
+    this.kind = kind
+  }
+}
+
+function voiceMediaErrorKind(error) {
+  const name = error?.name
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'permission'
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'missing'
+  if (name === 'NotReadableError' || name === 'AbortError') return 'busy'
+  return 'unsupported'
+}
+
+function voicePickMimeType() {
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return ''
+  return candidates.find(type => MediaRecorder.isTypeSupported(type)) ?? ''
+}
+
+/**
+ * One microphone acquisition. Cancellation is idempotent and releases the
+ * tracks and AudioContext even when the permission prompt settles later.
+ */
+class VoiceCapture {
+  constructor(onInterrupt) {
+    this.onInterrupt = onInterrupt
+    this.stream = undefined
+    this.recorder = undefined
+    this.context = undefined
+    this.chunks = []
+    this.disposed = false
+    this.stopping = false
+    this.interrupted = false
+    this.onTrackEnded = () => this.interrupt()
+  }
+
+  async start() {
+    if (typeof window !== 'undefined' && window.isSecureContext === false) throw new VoiceRecordingError('insecure')
+    if (typeof navigator === 'undefined' || navigator.mediaDevices === undefined
+      || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      throw new VoiceRecordingError('unsupported')
+    }
+    if (typeof MediaRecorder === 'undefined') throw new VoiceRecordingError('unsupported')
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        video: false,
+      })
+    } catch (error) {
+      throw new VoiceRecordingError(voiceMediaErrorKind(error), error)
+    }
+    if (this.disposed) {
+      stream.getTracks().forEach(track => track.stop())
+      throw new VoiceRecordingError('cancelled')
+    }
+    this.stream = stream
+    const AudioContextClass = (typeof window !== 'undefined' && (window.AudioContext ?? window.webkitAudioContext)) || undefined
+    if (AudioContextClass === undefined) {
+      this.cancel()
+      throw new VoiceRecordingError('unsupported')
+    }
+    try {
+      this.context = new AudioContextClass()
+      const mimeType = voicePickMimeType()
+      try {
+        this.recorder = mimeType === '' ? new MediaRecorder(stream) : new MediaRecorder(stream, { mimeType })
+      } catch {
+        this.recorder = new MediaRecorder(stream)
+      }
+      this.recorder.ondataavailable = (event) => {
+        if (!this.disposed && event.data?.size > 0) this.chunks.push(event.data)
+      }
+      this.recorder.onerror = () => this.interrupt()
+      for (const track of stream.getTracks()) {
+        track.addEventListener('ended', this.onTrackEnded, { once: true })
+      }
+      this.recorder.start(500)
+    } catch (error) {
+      this.cancel()
+      throw new VoiceRecordingError('unsupported', error)
+    }
+  }
+
+  interrupt() {
+    if (this.disposed || this.stopping || this.interrupted) return
+    this.interrupted = true
+    try {
+      this.onInterrupt?.('interrupted')
+    } catch (error) {
+      console.error('deepseek-chat: voice interrupt handler failed', error)
+    }
+    this.cancel()
+  }
+
+  stopTracks() {
+    for (const track of this.stream?.getTracks() ?? []) {
+      track.removeEventListener('ended', this.onTrackEnded)
+      track.stop()
+    }
+    this.stream = undefined
+  }
+
+  /** Finish capture, resample to 16 kHz mono, and return WAV bytes. */
+  async stop(maxSeconds) {
+    const recorder = this.recorder
+    const context = this.context
+    if (recorder === undefined || context === undefined) {
+      this.cancel()
+      throw new VoiceRecordingError('empty')
+    }
+    this.stopping = true
+    try {
+      if (recorder.state === 'recording') {
+        await new Promise((resolve, reject) => {
+          recorder.onstop = () => resolve()
+          recorder.onerror = () => reject(new VoiceRecordingError('interrupted'))
+          try {
+            recorder.stop()
+          } catch (error) {
+            reject(new VoiceRecordingError('interrupted', error))
+          }
+        })
+      }
+      this.stopTracks()
+      const blob = new Blob(this.chunks, { type: recorder.mimeType || 'audio/webm' })
+      if (blob.size === 0) throw new VoiceRecordingError('empty')
+      let decoded
+      try {
+        decoded = await context.decodeAudioData(await blob.arrayBuffer())
+      } catch (error) {
+        throw new VoiceRecordingError('decode', error)
+      }
+      if (this.disposed) throw new VoiceRecordingError('cancelled')
+      const seconds = Math.max(0.05, Math.min(decoded.duration, maxSeconds))
+      const frames = Math.max(1, Math.floor(seconds * 16000))
+      const OfflineContext = (typeof window !== 'undefined' && (window.OfflineAudioContext ?? window.webkitOfflineAudioContext)) || undefined
+      if (OfflineContext === undefined) throw new VoiceRecordingError('unsupported')
+      const offline = new OfflineContext(1, frames, 16000)
+      const source = offline.createBufferSource()
+      source.buffer = decoded
+      source.connect(offline.destination)
+      source.start()
+      const rendered = await offline.startRendering()
+      if (this.disposed) throw new VoiceRecordingError('cancelled')
+      return encodeVoiceWave(rendered.getChannelData(0))
+    } finally {
+      await this.dispose()
+    }
+  }
+
+  /** Discard this capture and release its resources without waiting. */
+  cancel() {
+    if (this.disposed) return
+    this.disposed = true
+    this.stopping = true
+    this.chunks = []
+    try {
+      if (this.recorder?.state === 'recording') this.recorder.stop()
+    } catch {
+      // The recorder may already be inactive.
+    }
+    this.stopTracks()
+    this.recorder = undefined
+    const context = this.context
+    this.context = undefined
+    if (context !== undefined && context.state !== 'closed') {
+      void context.close().catch(() => {})
+    }
+  }
+
+  async dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.stopTracks()
+    this.recorder = undefined
+    const context = this.context
+    this.context = undefined
+    if (context !== undefined && context.state !== 'closed') {
+      try {
+        await context.close()
+      } catch {
+        // Tracks are already released; a close failure must not hide the result.
+      }
+    }
+  }
+}
+
+let voiceGeneration = 0
+let voiceCapture = null
+let voiceRequest = null
+let voiceTimer = 0
+let voiceStartedAt = 0
+let voiceSession = ''
+let voiceCursor = 0
+let voiceTarget = null
+let voiceMaxSeconds = VOICE_FALLBACK_SECONDS
+let voiceMaxBytes = VOICE_FALLBACK_BYTES
+
+function voiceSet(value) {
+  chatStore.set({ voice: value })
+}
+
+function voiceReset() {
+  voiceClearTimer()
+  voiceCapture = null
+  voiceRequest = null
+  voiceSession = ''
+  voiceTarget = null
+  voiceSet(null)
+}
+
+function voiceClearTimer() {
+  if (voiceTimer !== 0) {
+    clearInterval(voiceTimer)
+    voiceTimer = 0
+  }
+}
+
+function voiceSessionKey() {
+  const state = chatStore.state
+  return `${state.open ? 'chat' : 'agent'}:${state.activeId ?? 'new'}:${state.documents === true ? 'documents' : 'chat'}`
+}
+
+function voiceErrorForRecording(error) {
+  const kind = error instanceof VoiceRecordingError ? error.kind : 'unsupported'
+  const codes = {
+    permission: 'permission',
+    missing: 'missing',
+    busy: 'busy',
+    unsupported: 'unsupported',
+    insecure: 'insecure',
+    empty: 'empty',
+    interrupted: 'interrupted',
+    decode: 'decode',
+    cancelled: 'cancelled',
+  }
+  return {
+    code: codes[kind] ?? 'generic',
+    message: error instanceof Error ? error.message : String(error),
+  }
+}
+
+const VOICE_HOST_CODES = {
+  ASR_NOT_CONFIGURED: 'not-configured',
+  ASR_AUTH: 'api-auth',
+  ASR_BALANCE: 'api-balance',
+  ASR_BUSY: 'api-busy',
+  ASR_TIMEOUT: 'api-timeout',
+  ASR_NETWORK: 'api-network',
+  ASR_INVALID_AUDIO: 'api-invalid',
+  ASR_UNAVAILABLE: 'api-unavailable',
+  ASR_EMPTY: 'api-empty',
+  ABORTED: 'cancelled',
+}
+
+function voiceErrorForHost(error) {
+  const code = error?.payload?.code
+  return {
+    code: VOICE_HOST_CODES[code] ?? 'generic',
+    message: error instanceof Error ? error.message : String(error),
+  }
+}
+
+function voiceErrorKey(code) {
+  return {
+    'permission': 'voicePermissionDenied',
+    'missing': 'voiceMicMissing',
+    'busy': 'voiceMicBusy',
+    'unsupported': 'voiceUnsupported',
+    'insecure': 'voiceInsecure',
+    'too-large': 'voiceTooLarge',
+    'empty': 'voiceEmpty',
+    'interrupted': 'voiceInterrupted',
+    'decode': 'voiceApiInvalid',
+    'not-configured': 'voiceNotConfigured',
+    'api-auth': 'voiceApiAuth',
+    'api-balance': 'voiceApiBalance',
+    'api-busy': 'voiceApiBusy',
+    'api-timeout': 'voiceApiTimeout',
+    'api-network': 'voiceApiNetwork',
+    'api-invalid': 'voiceApiInvalid',
+    'api-unavailable': 'voiceApiUnavailable',
+    'api-empty': 'voiceApiEmpty',
+  }[code]
+}
+
+function voiceCanOpenSettings(code) {
+  return code === 'not-configured' || code === 'api-auth' || code === 'api-balance'
+}
+
+function voiceMessage(t, voice) {
+  const key = voiceErrorKey(voice.code)
+  if (key !== undefined) return t(key)
+  return t('voiceFailed', { message: voice.message || t('voiceApiEmpty') })
+}
+
+/** Discard the current recording or transcription and release the microphone. */
+function voiceCancel() {
+  voiceGeneration += 1
+  voiceClearTimer()
+  if (voiceRequest !== null) {
+    try { voiceRequest.abort() } catch { /* already settled */ }
+  }
+  const capture = voiceCapture
+  voiceCapture = null
+  if (capture !== null) capture.cancel()
+  voiceReset()
+}
+
+/** Insert a transcript at the live caret without replacing any existing text. */
+function voiceInsert(text) {
+  const target = voiceTarget
+  const node = target !== null && target.isConnected !== false ? target : null
+  const focused = node !== null && typeof document !== 'undefined' && document.activeElement === node
+  const base = chatStore.state.draft
+  let start = focused && typeof node.selectionStart === 'number' ? node.selectionStart : voiceCursor
+  start = Math.max(0, Math.min(Number.isFinite(start) ? start : base.length, base.length))
+  chatStore.set({ draft: `${base.slice(0, start)}${text}${base.slice(start)}` })
+  if (node !== null) {
+    const caret = start + text.length
+    try {
+      node.setSelectionRange(caret, caret)
+      if (focused) node.focus()
+    } catch {
+      // The editor may have left the document after a conversation switch.
+    }
+  }
+}
+
+async function voiceStart(textareaRef) {
+  const state = chatStore.state
+  if (state.voice !== null && state.voice.phase !== 'error') return
+  if (state.asr !== null && state.asr.configured === false) {
+    voiceSet({ phase: 'error', code: 'not-configured', message: '', elapsed: 0 })
+    return
+  }
+  const node = textareaRef?.current ?? null
+  const draft = state.draft
+  voiceMaxSeconds = Number.isFinite(state.asr?.maxSeconds) && state.asr.maxSeconds > 0
+    ? Math.min(120, Math.floor(state.asr.maxSeconds))
+    : VOICE_FALLBACK_SECONDS
+  voiceMaxBytes = Number.isFinite(state.asr?.maxBytes) && state.asr.maxBytes > 0
+    ? state.asr.maxBytes
+    : VOICE_FALLBACK_BYTES
+  const generation = ++voiceGeneration
+  voiceSession = voiceSessionKey()
+  voiceTarget = node
+  voiceCursor = node !== null && typeof node.selectionStart === 'number'
+    ? Math.min(node.selectionStart, draft.length)
+    : draft.length
+  voiceSet({ phase: 'requesting', code: '', message: '', elapsed: 0 })
+  const capture = new VoiceCapture((kind) => {
+    if (generation !== voiceGeneration) return
+    if (chatStore.state.voice?.phase !== 'recording') return
+    voiceGeneration += 1
+    voiceClearTimer()
+    voiceCapture = null
+    voiceSet({ phase: 'error', code: kind, message: '', elapsed: 0 })
+  })
+  voiceCapture = capture
+  try {
+    await capture.start()
+  } catch (error) {
+    if (generation !== voiceGeneration) {
+      capture.cancel()
+      return
+    }
+    voiceCapture = null
+    const failure = voiceErrorForRecording(error)
+    if (failure.code === 'cancelled') {
+      voiceReset()
+      return
+    }
+    voiceSet({ phase: 'error', ...failure, elapsed: 0 })
+    return
+  }
+  if (generation !== voiceGeneration) {
+    capture.cancel()
+    return
+  }
+  voiceStartedAt = Date.now()
+  voiceSet({ phase: 'recording', code: '', message: '', elapsed: 0 })
+  voiceTimer = setInterval(() => {
+    if (generation !== voiceGeneration) return
+    const current = chatStore.state.voice
+    if (current === null || current.phase !== 'recording') return
+    const elapsed = Math.min(voiceMaxSeconds, Math.floor((Date.now() - voiceStartedAt) / 1000))
+    chatStore.set({ voice: { ...current, elapsed } })
+    if (elapsed >= voiceMaxSeconds) void voiceStop()
+  }, 500)
+}
+
+async function voiceStop() {
+  const current = chatStore.state.voice
+  const capture = voiceCapture
+  if (current === null || current.phase !== 'recording' || capture === null) return
+  const generation = voiceGeneration
+  voiceClearTimer()
+  voiceSet({ ...current, phase: 'transcribing' })
+  let audio
+  try {
+    audio = await capture.stop(voiceMaxSeconds)
+  } catch (error) {
+    if (generation !== voiceGeneration) return
+    voiceCapture = null
+    const failure = voiceErrorForRecording(error)
+    if (failure.code === 'cancelled') {
+      voiceReset()
+      return
+    }
+    voiceSet({ phase: 'error', ...failure, elapsed: 0 })
+    return
+  }
+  if (generation !== voiceGeneration) return
+  voiceCapture = null
+  if (audio.byteLength > voiceMaxBytes) {
+    voiceSet({ phase: 'error', code: 'too-large', message: '', elapsed: 0 })
+    return
+  }
+  const request = new AbortController()
+  voiceRequest = request
+  try {
+    const response = await hostFetch('/api/deepseek-chat/asr', {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav' },
+      body: new Blob([audio], { type: 'audio/wav' }),
+      signal: request.signal,
+    })
+    const text = await response.text()
+    let value = null
+    try {
+      value = JSON.parse(text)
+    } catch {
+      value = null
+    }
+    if (!response.ok) {
+      const error = new Error(value?.error?.message || `HTTP ${response.status}`)
+      error.payload = value?.error
+      error.status = response.status
+      throw error
+    }
+    if (generation !== voiceGeneration) return
+    if (voiceSessionKey() !== voiceSession) {
+      voiceReset()
+      return
+    }
+    if (typeof value?.text !== 'string' || value.text.trim() === '') {
+      voiceSet({ phase: 'error', code: 'api-empty', message: '', elapsed: 0 })
+      return
+    }
+    voiceInsert(value.text.trim())
+    voiceReset()
+  } catch (error) {
+    if (generation !== voiceGeneration) return
+    if (request.signal.aborted || error?.name === 'AbortError') return
+    let failure = voiceErrorForHost(error)
+    if (failure.code === 'cancelled') {
+      voiceReset()
+      return
+    }
+    if (failure.code === 'generic' && error instanceof TypeError) {
+      failure = { code: 'api-network', message: error.message }
+    }
+    voiceSet({ phase: 'error', ...failure, elapsed: 0 })
+  } finally {
+    if (voiceRequest === request) voiceRequest = null
+  }
+}
+
+/** Recording, transcription, or failure feedback above the composer. */
+function VoiceBanner() {
+  const t = useT()
+  const voice = useChat(state => state.voice)
+  const open = useChat(state => state.open)
+  const activeId = useChat(state => state.activeId)
+  const documents = useChat(state => state.documents)
+  const session = `${open ? 'chat' : 'agent'}:${activeId ?? 'new'}:${documents === true ? 'documents' : 'chat'}`
+  const previousSession = React.useRef(session)
+  React.useLayoutEffect(() => {
+    if (previousSession.current === session) return
+    previousSession.current = session
+    voiceCancel()
+  }, [session])
+  React.useEffect(() => () => { voiceCancel() }, [])
+  if (voice === null) return null
+  const recording = voice.phase === 'recording'
+  const error = voice.phase === 'error'
+  const message = error ? voiceMessage(t, voice) : t(voice.phase === 'requesting' ? 'voiceRequesting' : voice.phase === 'recording' ? 'voiceRecording' : 'voiceTranscribing')
+  const actionLabel = recording ? t('voiceStop') : error ? t('voiceClose') : t('voiceCancel')
+  const action = () => {
+    if (recording) void voiceStop()
+    else voiceCancel()
+  }
+  return h('div', {
+    className: cx('dsc-voice-banner', error && 'is-error'),
+    role: 'status',
+    'aria-live': 'polite',
+  },
+    recording
+      ? h('span', { className: 'dsc-voice-dot', 'aria-hidden': 'true' })
+      : error
+        ? h(Icon, { name: 'warning', size: 14 })
+        : h(Spinner, { size: 12 }),
+    h('span', { className: 'dsc-voice-message', title: message }, message),
+    recording
+      ? h('span', { className: 'dsc-voice-timer' }, `${formatVoiceClock(voice.elapsed)} / ${formatVoiceClock(voiceMaxSeconds)}`)
+      : null,
+    h('div', { className: 'dsc-voice-actions' },
+      error && voiceCanOpenSettings(voice.code)
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-voice-action',
+            onClick: () => {
+              voiceCancel()
+              chatStore.set({ settingsOpen: true })
+            },
+          }, t('voiceSettings'))
+        : null,
+      recording
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-voice-action',
+            onClick: voiceCancel,
+          }, t('voiceCancel'))
+        : null,
+      h('button', { type: 'button', className: 'dsc-voice-action', onClick: action }, actionLabel),
+    ),
+  )
+}
+
+/** The composer microphone seat; one click starts, the next stops. */
+function VoiceButton({ textareaRef }) {
+  const t = useT()
+  const voice = useChat(state => state.voice)
+  const asr = useChat(state => state.asr)
+  if (asr !== null && asr.enabled === false) return null
+  const phase = voice?.phase ?? 'idle'
+  const recording = phase === 'recording'
+  const busy = phase === 'requesting' || phase === 'transcribing'
+  const label = recording ? t('voiceStop') : busy ? t('voiceCancel') : t('voiceStart')
+  return h('button', {
+    type: 'button',
+    className: cx('dsc-voice-button', recording && 'is-recording', busy && 'is-busy'),
+    title: label,
+    'aria-label': label,
+    'aria-pressed': recording,
+    onMouseDown: event => event.preventDefault(),
+    onClick: () => {
+      if (recording) {
+        void voiceStop()
+        return
+      }
+      if (busy) {
+        voiceCancel()
+        return
+      }
+      if (asr !== null && asr.configured === false) {
+        voiceSet({ phase: 'error', code: 'not-configured', message: '', elapsed: 0 })
+        return
+      }
+      void voiceStart(textareaRef)
+    },
+  }, busy
+    ? h(Spinner, { size: 14 })
+    : h(Icon, { name: recording ? 'stop' : 'microphone', size: 18 }))
 }
 
 /* ---- 50-components.js ---- */
@@ -11342,6 +12043,7 @@ function Composer() {
     handleSend()
   }
   return h('div', { className: 'dsc-composer-wrap' },
+    h(VoiceBanner, null),
     h(AuthBanner, null),
     h('div', {
       className: cx('dsc-composer', drag && 'is-drag', unsupportedImages && 'has-warning'),
@@ -11442,6 +12144,7 @@ function Composer() {
         ),
         h('div', { className: 'dsc-composer-right' },
           h(ModelMenu, null),
+          h(VoiceButton, { textareaRef }),
           isStreaming
             ? h('button', {
                 type: 'button',
@@ -17374,6 +18077,65 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   font-size: 12.2px;
 }
 .dsc-auth-banner span { flex: 1; }
+/* Voice input feedback sits above the composer like the auth banner: it never
+   replaces the draft and never blocks typing. */
+.dsc-voice-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 788px;
+  margin: 0 auto 8px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--dsc-error) 22%, var(--dsc-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-error) 6%, var(--dsc-layer));
+  color: var(--dsc-text);
+  font-size: 12.2px;
+  flex-wrap: wrap;
+}
+.dsc-voice-banner.is-error {
+  border-color: color-mix(in srgb, var(--dsc-warn) 28%, var(--dsc-border));
+  background: color-mix(in srgb, var(--dsc-warn) 7%, var(--dsc-layer));
+  color: var(--dsc-warn);
+}
+.dsc-voice-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dsc-error);
+  animation: dsc-voice-pulse 1.4s ease-in-out infinite;
+}
+.dsc-voice-message {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-voice-banner.is-error .dsc-voice-message { white-space: normal; }
+.dsc-voice-timer {
+  flex: none;
+  color: var(--dsc-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.dsc-voice-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.dsc-voice-action {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsc-voice-action:hover { background: var(--dsc-interactive); }
+@keyframes dsc-voice-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.82); }
+}
 /* One native surface owns the border, the fill and the elevation. The editor
    inside is a bare transparent field: no second rectangle, no focus glow. The
    focus state is intentionally quiet — Harness does not paint a ring around
@@ -17783,6 +18545,32 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 .dsc-send-button:not(.is-idle):hover { background: var(--dsc-primary-action-hover); }
 .dsc-send-button.is-idle { opacity: 0.4; cursor: default; }
 .dsc-stop-button:hover { background: var(--dsc-primary-action-hover); }
+.dsc-voice-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsc-muted);
+  transform: translateY(-2px);
+  cursor: pointer;
+  transition: background var(--dsc-fast) ease, color var(--dsc-fast) ease, opacity var(--dsc-fast) ease;
+}
+.dsc-voice-button:hover { background: var(--dsc-interactive); color: var(--dsc-text); }
+.dsc-voice-button.is-recording {
+  background: color-mix(in srgb, var(--dsc-error) 13%, transparent);
+  color: var(--dsc-error);
+}
+.dsc-voice-button.is-recording:hover {
+  background: color-mix(in srgb, var(--dsc-error) 20%, transparent);
+}
+.dsc-voice-button.is-busy { cursor: progress; opacity: 0.75; }
 .dsc-drop-mask {
   position: absolute;
   inset: 0;
@@ -18627,6 +19415,7 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   .dsc-composer-bar { padding: 2px 6px 6px; gap: 6px; }
   .dsc-composer-left { gap: 6px; }
   .dsc-composer-right { gap: 6px; }
+  .dsc-voice-button { width: 30px; height: 30px; }
   .dsc-header-title { display: none; }
   .dsc-thread { padding: 16px 12px 8px; }
   .dsc-composer-wrap { padding: 4px 10px 8px; }
@@ -18762,6 +19551,10 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     filterImportRows,
     importDateLabel,
     Composer,
+    VoiceBanner,
+    VoiceButton,
+    encodeVoiceWave,
+    formatVoiceClock,
     EmptyState,
     Sidebar,
     SidebarResizer,

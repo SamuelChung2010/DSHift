@@ -1211,6 +1211,31 @@ if (collectByClass(composerTree, 'dsc-textarea').length !== 0) throw new Error('
 const toolsTriggerNode = collectByClass(composerTree, 'dsc-tools-trigger')[0]
 if (toolsTriggerNode === undefined) throw new Error('the + menu trigger is missing')
 if (collectByClass(composerTree, 'dsc-model-trigger').length !== 1) throw new Error('the model trigger is missing')
+if (collectByClass(composerTree, 'dsc-voice-button').length !== 1) throw new Error('the voice-input microphone is missing')
+const voiceWave = captured.encodeVoiceWave(new Float32Array([0, -1, 1]))
+if (voiceWave.length !== 50 || Buffer.from(voiceWave).toString('ascii', 0, 4) !== 'RIFF') {
+  throw new Error('the voice encoder must produce a canonical WAV')
+}
+const voiceView = new DataView(voiceWave.buffer)
+if (voiceView.getUint32(24, true) !== 16000 || voiceView.getUint16(22, true) !== 1
+  || voiceView.getUint16(34, true) !== 16 || voiceView.getUint32(40, true) !== 6) {
+  throw new Error('the voice encoder must emit 16 kHz mono PCM16')
+}
+if (captured.formatVoiceClock(65) !== '1:05' || captured.formatVoiceClock(120) !== '2:00') {
+  throw new Error('the voice timer must use m:ss')
+}
+captured.chatStore.set({ voice: { phase: 'recording', code: '', message: '', elapsed: 65 } })
+const voiceBannerTree = React.createElement(captured.VoiceBanner)
+if (collectByClass(voiceBannerTree, 'dsc-voice-banner').length !== 1) throw new Error('the voice banner is missing')
+if (!collectionText(voiceBannerTree).includes('1:05 / 2:00')) throw new Error('the recording banner must show elapsed and limit time')
+const voiceStopNode = collectByClass(voiceBannerTree, 'dsc-voice-action').find(node => collectionText(node) === '停止录音')
+if (voiceStopNode === undefined) throw new Error('the recording banner needs a stop action')
+captured.chatStore.set({ voice: { phase: 'error', code: 'not-configured', message: '', elapsed: 0 } })
+const voiceErrorTree = React.createElement(captured.VoiceBanner)
+if (collectByClass(voiceErrorTree, 'dsc-voice-banner').length !== 1) throw new Error('the voice error banner is missing')
+const voiceSettingsNode = collectByClass(voiceErrorTree, 'dsc-voice-action').find(node => collectionText(node) === '打开设置')
+if (voiceSettingsNode === undefined) throw new Error('a missing API key must offer settings')
+captured.chatStore.set({ voice: null })
 // Harness native composer controls: the + is a 16-unit 1.3-stroke glyph; send
 // is the exact filled 16-unit arrow. Both live inside unmodified circles.
 const plusIcon = collectByClass(toolsTriggerNode, 'dsc-icon')[0]

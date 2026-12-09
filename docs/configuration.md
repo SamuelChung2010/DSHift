@@ -12,6 +12,8 @@ Chat 模式不会把 API Key 写进代码、`state.json` 或浏览器存储。�
 
 在 **Chat 设置 → 认证** 中可以强制选择 **DSH 账号** 或 **API Key**。API Key 只在 Host 进程内使用，不发送到浏览器；设置页只显示是否已配置。
 
+语音输入是例外：DeepSeek 语音识别接口只接受 Bearer API Key，因此它始终读取上面的第 1、2 项，不使用 DSH 账号令牌。未配置 API Key 时麦克风会提示先到 Chat 设置中填写。
+
 DSHift 请求的是 Anthropic 兼容 Messages API（默认 `https://api.deepseek.com/anthropic/v1`），不是 OpenAI 兼容端点。模型、搜索、思考、文件解析都使用 DeepSeek 服务端能力，可能产生对应费用。
 
 ## Host 配置（可选）
@@ -34,6 +36,7 @@ DSHift 请求的是 Anthropic 兼容 Messages API（默认 `https://api.deepseek
 | `handoffTimeoutMs` | `90000` | 生成任务说明 / 提交给 Agent 的超时 |
 | `maxImportBytes` | `536870912` | 聊天记录导入 ZIP 上限（512 MB） |
 | `memoryTimeoutMs` | `60000` | 记忆提取、概述生成或 AI 整理单次请求的超时 |
+| `asrTimeoutMs` | `30000` | 语音识别单次请求（含响应读取）的超时 |
 
 Host 端配置改动需要重启 DSH 或重载插件后生效；浏览器端首次可能提示刷新。
 

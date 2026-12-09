@@ -1210,6 +1210,7 @@ function Composer() {
     handleSend()
   }
   return h('div', { className: 'dsc-composer-wrap' },
+    h(VoiceBanner, null),
     h(AuthBanner, null),
     h('div', {
       className: cx('dsc-composer', drag && 'is-drag', unsupportedImages && 'has-warning'),
@@ -1310,6 +1311,7 @@ function Composer() {
         ),
         h('div', { className: 'dsc-composer-right' },
           h(ModelMenu, null),
+          h(VoiceButton, { textareaRef }),
           isStreaming
             ? h('button', {
                 type: 'button',
