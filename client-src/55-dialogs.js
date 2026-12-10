@@ -77,6 +77,74 @@ function ModalBackdrop({ children, onDismiss, className = '' }) {
   }, children)
 }
 
+function VoiceInputSettings() {
+  const t = useT()
+  const [devices, setDevices] = React.useState([])
+  const [deviceId, setDeviceId] = React.useState(voiceDeviceId)
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState('')
+  const mounted = React.useRef(true)
+  const refresh = async (requestPermission) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const list = await voiceListInputs({ requestPermission })
+      if (mounted.current) setDevices(list)
+    } catch (failure) {
+      if (!mounted.current) return
+      const key = voiceErrorKey(voiceMediaErrorKind(failure))
+      setError(key === undefined
+        ? (failure instanceof Error ? failure.message : String(failure))
+        : t(key))
+    } finally {
+      if (mounted.current) setBusy(false)
+    }
+  }
+  React.useEffect(() => {
+    mounted.current = true
+    void refresh(false)
+    // The first pass can only see unlabeled devices; the button asks for
+    // permission and enumerates again with real names.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { mounted.current = false }
+  }, [])
+  const missing = deviceId !== '' && !devices.some(device => device.deviceId === deviceId)
+  return h(Fragment, null,
+    h('div', { className: 'dsc-field' },
+      h('span', { className: 'dsc-field-label' }, t('voiceInputDevice')),
+      h('div', { className: 'dsc-key-row' },
+        h('select', {
+          className: 'dsc-select',
+          style: { flex: 1, minWidth: 0 },
+          value: deviceId,
+          'aria-label': t('voiceInputDevice'),
+          onChange: (event) => {
+            const value = event.target.value
+            setDeviceId(value)
+            voiceSetDevice(value)
+          },
+        },
+          h('option', { value: '' }, t('voiceInputDefault')),
+          missing ? h('option', { value: deviceId }, t('voiceInputUnavailable')) : null,
+          devices.map((device, index) => h('option', {
+            key: device.deviceId,
+            value: device.deviceId,
+          }, device.label || `${t('voiceInputDevice')} ${index + 1}`)),
+        ),
+        h('button', {
+          type: 'button',
+          className: 'dsc-secondary-button',
+          disabled: busy,
+          onClick: () => { void refresh(true) },
+        }, busy ? t('voiceInputDetecting') : t('voiceInputRefresh')),
+      ),
+      h('p', { className: 'dsc-field-hint' }, t('voiceInputHint')),
+      error !== '' ? h('p', { className: 'dsc-field-hint is-warning' }, error) : null,
+    ),
+  )
+}
+
 function SettingsDialog() {
   const t = useT()
   const auth = useChat(state => state.auth)
@@ -207,6 +275,9 @@ function SettingsDialog() {
                 ),
             h('p', { className: 'dsc-field-hint' }, t('apiKeyHint')),
           ),
+        ),
+        h(SettingsSection, { title: t('voiceInputSection') },
+          h(VoiceInputSettings, null),
         ),
         h(SettingsSection, { title: t('defaults') },
           h('div', { className: 'dsc-switch-row' },

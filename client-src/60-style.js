@@ -1819,6 +1819,32 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   white-space: nowrap;
 }
 .dsc-voice-banner.is-error .dsc-voice-message { white-space: normal; }
+.dsc-voice-device {
+  flex: 0 1 auto;
+  max-width: 220px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsc-muted);
+  font-size: 11px;
+}
+.dsc-voice-meter {
+  flex: none;
+  width: 54px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--dsc-border);
+}
+.dsc-voice-meter-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--dsc-business);
+  transition: width 80ms linear;
+}
 .dsc-voice-timer {
   flex: none;
   color: var(--dsc-muted);

@@ -56,13 +56,22 @@ const DICT_ZH = {
   voiceClose: '关闭',
   voiceSettings: '打开设置',
   voiceNotConfigured: '未配置 DeepSeek API Key。语音输入需要 API Key，不能使用账号登录令牌。',
-  voicePermissionDenied: '麦克风权限被拒绝，请在浏览器设置中允许麦克风访问。',
-  voiceMicMissing: '没有找到可用的麦克风。',
+  voicePermissionDenied: '麦克风权限被拒绝，请在 Windows 隐私设置或浏览器设置中允许 DSH 使用麦克风。',
+  voiceMicMissing: '没有找到可用的麦克风。请检查设备连接，或在设置中选择其他麦克风。',
   voiceMicBusy: '麦克风正被其他应用占用。',
   voiceUnsupported: '当前浏览器不支持录音。',
   voiceInsecure: '语音输入需要 HTTPS 或 localhost 环境。',
   voiceTooLarge: '录音过大，无法识别。',
   voiceEmpty: '没有录到声音，请重试。',
+  voiceSilent: '没有检测到麦克风声音。请确认系统输入设备未静音，或在设置中换一个麦克风。',
+  voiceInputSection: '语音输入',
+  voiceInputDevice: '麦克风',
+  voiceInputDefault: '系统默认',
+  voiceInputRefresh: '检测麦克风',
+  voiceInputDetecting: '正在检测…',
+  voiceInputUnavailable: '当前不可用',
+  voiceInputLevel: '麦克风电平',
+  voiceInputHint: '录音使用这里选择的设备。首次检测会请求麦克风权限；如果耳机麦克风没有出现在列表里，说明 Windows 没有把它识别为输入设备。',
   voiceInterrupted: '录音被中断，请重试。',
   voiceFailed: '语音识别失败：{message}',
   voiceApiAuth: 'DeepSeek API Key 无效或已过期，请在设置中检查。',
@@ -670,13 +679,22 @@ const DICT_EN = {
   voiceClose: 'Close',
   voiceSettings: 'Open settings',
   voiceNotConfigured: 'No DeepSeek API key is configured. Voice input needs an API key and cannot use the account sign-in token.',
-  voicePermissionDenied: 'Microphone access was denied. Allow it in your browser settings.',
-  voiceMicMissing: 'No microphone was found.',
+  voicePermissionDenied: 'Microphone access was denied. Allow DSH to use the microphone in Windows privacy settings or browser settings.',
+  voiceMicMissing: 'No microphone was found. Check the connection or choose another microphone in settings.',
   voiceMicBusy: 'The microphone is in use by another application.',
   voiceUnsupported: 'This browser does not support recording.',
   voiceInsecure: 'Voice input requires HTTPS or localhost.',
   voiceTooLarge: 'The recording is too large to transcribe.',
   voiceEmpty: 'No audio was captured. Please try again.',
+  voiceSilent: 'No microphone signal was detected. Check that the Windows input device is not muted, or choose another microphone in settings.',
+  voiceInputSection: 'Voice input',
+  voiceInputDevice: 'Microphone',
+  voiceInputDefault: 'System default',
+  voiceInputRefresh: 'Detect microphone',
+  voiceInputDetecting: 'Detecting…',
+  voiceInputUnavailable: 'Currently unavailable',
+  voiceInputLevel: 'Microphone level',
+  voiceInputHint: 'Recording uses the device selected here. The first detection asks for microphone permission; if your headset microphone is not listed, Windows has not recognized it as an input device.',
   voiceInterrupted: 'Recording was interrupted. Please try again.',
   voiceFailed: 'Transcription failed: {message}',
   voiceApiAuth: 'The DeepSeek API key is invalid or expired. Check it in settings.',
@@ -10226,6 +10244,47 @@ function ToolsMenu() {
 
 const VOICE_FALLBACK_SECONDS = 120
 const VOICE_FALLBACK_BYTES = 8 * 1024 * 1024
+const VOICE_DEVICE_STORAGE = 'deepseek-chat.voice-device'
+
+function voiceReadStoredDevice() {
+  try {
+    return typeof window === 'undefined' ? '' : (window.localStorage.getItem(VOICE_DEVICE_STORAGE) ?? '')
+  } catch {
+    return ''
+  }
+}
+
+let voiceDeviceId = voiceReadStoredDevice()
+
+/** Persist one input device choice; the empty id means the system default. */
+function voiceSetDevice(deviceId) {
+  voiceDeviceId = typeof deviceId === 'string' ? deviceId : ''
+  try {
+    if (typeof window === 'undefined') return
+    if (voiceDeviceId === '') window.localStorage.removeItem(VOICE_DEVICE_STORAGE)
+    else window.localStorage.setItem(VOICE_DEVICE_STORAGE, voiceDeviceId)
+  } catch {
+    // Storage is optional; the in-memory choice still applies.
+  }
+}
+
+/**
+ * List recordable inputs. Labels are only exposed after permission, so the
+ * settings button requests a short stream before enumerating.
+ */
+async function voiceListInputs({ requestPermission = false } = {}) {
+  if (typeof navigator === 'undefined' || navigator.mediaDevices === undefined
+    || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+    return []
+  }
+  if (requestPermission) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    stream.getTracks().forEach(track => track.stop())
+  }
+  const devices = await navigator.mediaDevices.enumerateDevices()
+  return devices.filter(device => device.kind === 'audioinput'
+    && device.deviceId !== '' && device.deviceId !== 'default')
+}
 
 function formatVoiceClock(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0))
@@ -10291,6 +10350,10 @@ class VoiceCapture {
     this.stream = undefined
     this.recorder = undefined
     this.context = undefined
+    this.analyser = undefined
+    this.source = undefined
+    this.levelData = undefined
+    this.label = ''
     this.chunks = []
     this.disposed = false
     this.stopping = false
@@ -10298,17 +10361,19 @@ class VoiceCapture {
     this.onTrackEnded = () => this.interrupt()
   }
 
-  async start() {
+  async start(deviceId) {
     if (typeof window !== 'undefined' && window.isSecureContext === false) throw new VoiceRecordingError('insecure')
     if (typeof navigator === 'undefined' || navigator.mediaDevices === undefined
       || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       throw new VoiceRecordingError('unsupported')
     }
     if (typeof MediaRecorder === 'undefined') throw new VoiceRecordingError('unsupported')
+    const constraints = { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
+    if (typeof deviceId === 'string' && deviceId !== '') constraints.deviceId = { exact: deviceId }
     let stream
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        audio: constraints,
         video: false,
       })
     } catch (error) {
@@ -10319,6 +10384,7 @@ class VoiceCapture {
       throw new VoiceRecordingError('cancelled')
     }
     this.stream = stream
+    this.label = stream.getAudioTracks()[0]?.label ?? ''
     const AudioContextClass = (typeof window !== 'undefined' && (window.AudioContext ?? window.webkitAudioContext)) || undefined
     if (AudioContextClass === undefined) {
       this.cancel()
@@ -10326,6 +10392,20 @@ class VoiceCapture {
     }
     try {
       this.context = new AudioContextClass()
+      try {
+        this.analyser = this.context.createAnalyser()
+        this.analyser.fftSize = 512
+        this.analyser.smoothingTimeConstant = 0.35
+        this.source = this.context.createMediaStreamSource(stream)
+        this.source.connect(this.analyser)
+        this.levelData = new Float32Array(this.analyser.fftSize)
+        if (this.context.state === 'suspended') void this.context.resume().catch(() => {})
+      } catch {
+        // A meter is optional; recording continues without it.
+        this.analyser = undefined
+        this.source = undefined
+        this.levelData = undefined
+      }
       const mimeType = voicePickMimeType()
       try {
         this.recorder = mimeType === '' ? new MediaRecorder(stream) : new MediaRecorder(stream, { mimeType })
@@ -10344,6 +10424,19 @@ class VoiceCapture {
       this.cancel()
       throw new VoiceRecordingError('unsupported', error)
     }
+  }
+
+  /** Current input loudness, scaled for a compact meter (0..1). */
+  level() {
+    if (this.analyser === undefined || this.levelData === undefined) return 0
+    if (typeof this.analyser.getFloatTimeDomainData !== 'function') return 0
+    this.analyser.getFloatTimeDomainData(this.levelData)
+    let sum = 0
+    for (let index = 0; index < this.levelData.length; index += 1) {
+      const value = this.levelData[index]
+      sum += value * value
+    }
+    return Math.min(1, Math.sqrt(sum / this.levelData.length) * 6)
   }
 
   interrupt() {
@@ -10396,6 +10489,7 @@ class VoiceCapture {
         throw new VoiceRecordingError('decode', error)
       }
       if (this.disposed) throw new VoiceRecordingError('cancelled')
+      if (Number.isFinite(decoded.duration) && decoded.duration < 0.3) throw new VoiceRecordingError('empty')
       const seconds = Math.max(0.05, Math.min(decoded.duration, maxSeconds))
       const frames = Math.max(1, Math.floor(seconds * 16000))
       const OfflineContext = (typeof window !== 'undefined' && (window.OfflineAudioContext ?? window.webkitOfflineAudioContext)) || undefined
@@ -10407,7 +10501,16 @@ class VoiceCapture {
       source.start()
       const rendered = await offline.startRendering()
       if (this.disposed) throw new VoiceRecordingError('cancelled')
-      return encodeVoiceWave(rendered.getChannelData(0))
+      const samples = rendered.getChannelData(0)
+      let peak = 0
+      for (let index = 0; index < samples.length; index += 1) {
+        const value = Math.abs(samples[index])
+        if (value > peak) peak = value
+      }
+      // A dead input (wrong device, muted jack, or a virtual microphone)
+      // otherwise reaches the service as silence and returns "no speech".
+      if (peak < 0.0005) throw new VoiceRecordingError('silent')
+      return encodeVoiceWave(samples)
     } finally {
       await this.dispose()
     }
@@ -10426,6 +10529,10 @@ class VoiceCapture {
     }
     this.stopTracks()
     this.recorder = undefined
+    try { this.source?.disconnect() } catch { /* already disconnected */ }
+    this.source = undefined
+    this.analyser = undefined
+    this.levelData = undefined
     const context = this.context
     this.context = undefined
     if (context !== undefined && context.state !== 'closed') {
@@ -10438,6 +10545,10 @@ class VoiceCapture {
     this.disposed = true
     this.stopTracks()
     this.recorder = undefined
+    try { this.source?.disconnect() } catch { /* already disconnected */ }
+    this.source = undefined
+    this.analyser = undefined
+    this.levelData = undefined
     const context = this.context
     this.context = undefined
     if (context !== undefined && context.state !== 'closed') {
@@ -10495,6 +10606,7 @@ function voiceErrorForRecording(error) {
     unsupported: 'unsupported',
     insecure: 'insecure',
     empty: 'empty',
+    silent: 'silent',
     interrupted: 'interrupted',
     decode: 'decode',
     cancelled: 'cancelled',
@@ -10535,6 +10647,7 @@ function voiceErrorKey(code) {
     'insecure': 'voiceInsecure',
     'too-large': 'voiceTooLarge',
     'empty': 'voiceEmpty',
+    'silent': 'voiceSilent',
     'interrupted': 'voiceInterrupted',
     'decode': 'voiceApiInvalid',
     'not-configured': 'voiceNotConfigured',
@@ -10551,6 +10664,7 @@ function voiceErrorKey(code) {
 
 function voiceCanOpenSettings(code) {
   return code === 'not-configured' || code === 'api-auth' || code === 'api-balance'
+    || code === 'silent' || code === 'missing'
 }
 
 function voiceMessage(t, voice) {
@@ -10613,7 +10727,7 @@ async function voiceStart(textareaRef) {
   voiceCursor = node !== null && typeof node.selectionStart === 'number'
     ? Math.min(node.selectionStart, draft.length)
     : draft.length
-  voiceSet({ phase: 'requesting', code: '', message: '', elapsed: 0 })
+  voiceSet({ phase: 'requesting', code: '', message: '', elapsed: 0, deviceLabel: '', level: 0 })
   const capture = new VoiceCapture((kind) => {
     if (generation !== voiceGeneration) return
     if (chatStore.state.voice?.phase !== 'recording') return
@@ -10624,7 +10738,7 @@ async function voiceStart(textareaRef) {
   })
   voiceCapture = capture
   try {
-    await capture.start()
+    await capture.start(voiceDeviceId)
   } catch (error) {
     if (generation !== voiceGeneration) {
       capture.cancel()
@@ -10644,15 +10758,18 @@ async function voiceStart(textareaRef) {
     return
   }
   voiceStartedAt = Date.now()
-  voiceSet({ phase: 'recording', code: '', message: '', elapsed: 0 })
+  voiceSet({ phase: 'recording', code: '', message: '', elapsed: 0, deviceLabel: capture.label, level: 0 })
   voiceTimer = setInterval(() => {
     if (generation !== voiceGeneration) return
     const current = chatStore.state.voice
     if (current === null || current.phase !== 'recording') return
     const elapsed = Math.min(voiceMaxSeconds, Math.floor((Date.now() - voiceStartedAt) / 1000))
-    chatStore.set({ voice: { ...current, elapsed } })
+    const level = capture.level()
+    if (current.elapsed !== elapsed || Math.abs((current.level ?? 0) - level) >= 0.01) {
+      chatStore.set({ voice: { ...current, elapsed, level } })
+    }
     if (elapsed >= voiceMaxSeconds) void voiceStop()
-  }, 500)
+  }, 100)
 }
 
 async function voiceStop() {
@@ -10752,6 +10869,8 @@ function VoiceBanner() {
   const error = voice.phase === 'error'
   const message = error ? voiceMessage(t, voice) : t(voice.phase === 'requesting' ? 'voiceRequesting' : voice.phase === 'recording' ? 'voiceRecording' : 'voiceTranscribing')
   const actionLabel = recording ? t('voiceStop') : error ? t('voiceClose') : t('voiceCancel')
+  const deviceLabel = typeof voice.deviceLabel === 'string' ? voice.deviceLabel : ''
+  const level = Math.max(0, Math.min(1, Number(voice.level) || 0))
   const action = () => {
     if (recording) void voiceStop()
     else voiceCancel()
@@ -10767,6 +10886,19 @@ function VoiceBanner() {
         ? h(Icon, { name: 'warning', size: 14 })
         : h(Spinner, { size: 12 }),
     h('span', { className: 'dsc-voice-message', title: message }, message),
+    recording && deviceLabel !== ''
+      ? h('span', { className: 'dsc-voice-device', title: deviceLabel }, deviceLabel)
+      : null,
+    recording
+      ? h('span', {
+          className: 'dsc-voice-meter',
+          role: 'meter',
+          'aria-label': t('voiceInputLevel'),
+          'aria-valuemin': 0,
+          'aria-valuemax': 100,
+          'aria-valuenow': Math.round(level * 100),
+        }, h('span', { className: 'dsc-voice-meter-fill', style: { width: `${Math.round(level * 100)}%` } }))
+      : null,
     recording
       ? h('span', { className: 'dsc-voice-timer' }, `${formatVoiceClock(voice.elapsed)} / ${formatVoiceClock(voiceMaxSeconds)}`)
       : null,
@@ -13491,6 +13623,74 @@ function ModalBackdrop({ children, onDismiss, className = '' }) {
   }, children)
 }
 
+function VoiceInputSettings() {
+  const t = useT()
+  const [devices, setDevices] = React.useState([])
+  const [deviceId, setDeviceId] = React.useState(voiceDeviceId)
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState('')
+  const mounted = React.useRef(true)
+  const refresh = async (requestPermission) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const list = await voiceListInputs({ requestPermission })
+      if (mounted.current) setDevices(list)
+    } catch (failure) {
+      if (!mounted.current) return
+      const key = voiceErrorKey(voiceMediaErrorKind(failure))
+      setError(key === undefined
+        ? (failure instanceof Error ? failure.message : String(failure))
+        : t(key))
+    } finally {
+      if (mounted.current) setBusy(false)
+    }
+  }
+  React.useEffect(() => {
+    mounted.current = true
+    void refresh(false)
+    // The first pass can only see unlabeled devices; the button asks for
+    // permission and enumerates again with real names.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { mounted.current = false }
+  }, [])
+  const missing = deviceId !== '' && !devices.some(device => device.deviceId === deviceId)
+  return h(Fragment, null,
+    h('div', { className: 'dsc-field' },
+      h('span', { className: 'dsc-field-label' }, t('voiceInputDevice')),
+      h('div', { className: 'dsc-key-row' },
+        h('select', {
+          className: 'dsc-select',
+          style: { flex: 1, minWidth: 0 },
+          value: deviceId,
+          'aria-label': t('voiceInputDevice'),
+          onChange: (event) => {
+            const value = event.target.value
+            setDeviceId(value)
+            voiceSetDevice(value)
+          },
+        },
+          h('option', { value: '' }, t('voiceInputDefault')),
+          missing ? h('option', { value: deviceId }, t('voiceInputUnavailable')) : null,
+          devices.map((device, index) => h('option', {
+            key: device.deviceId,
+            value: device.deviceId,
+          }, device.label || `${t('voiceInputDevice')} ${index + 1}`)),
+        ),
+        h('button', {
+          type: 'button',
+          className: 'dsc-secondary-button',
+          disabled: busy,
+          onClick: () => { void refresh(true) },
+        }, busy ? t('voiceInputDetecting') : t('voiceInputRefresh')),
+      ),
+      h('p', { className: 'dsc-field-hint' }, t('voiceInputHint')),
+      error !== '' ? h('p', { className: 'dsc-field-hint is-warning' }, error) : null,
+    ),
+  )
+}
+
 function SettingsDialog() {
   const t = useT()
   const auth = useChat(state => state.auth)
@@ -13621,6 +13821,9 @@ function SettingsDialog() {
                 ),
             h('p', { className: 'dsc-field-hint' }, t('apiKeyHint')),
           ),
+        ),
+        h(SettingsSection, { title: t('voiceInputSection') },
+          h(VoiceInputSettings, null),
         ),
         h(SettingsSection, { title: t('defaults') },
           h('div', { className: 'dsc-switch-row' },
@@ -18114,6 +18317,32 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   white-space: nowrap;
 }
 .dsc-voice-banner.is-error .dsc-voice-message { white-space: normal; }
+.dsc-voice-device {
+  flex: 0 1 auto;
+  max-width: 220px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsc-muted);
+  font-size: 11px;
+}
+.dsc-voice-meter {
+  flex: none;
+  width: 54px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--dsc-border);
+}
+.dsc-voice-meter-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--dsc-business);
+  transition: width 80ms linear;
+}
 .dsc-voice-timer {
   flex: none;
   color: var(--dsc-muted);
@@ -19515,6 +19744,9 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     ModeMenu,
     AgentBrandName,
     SettingsDialog,
+    VoiceInputSettings,
+    voiceListInputs,
+    voiceSetDevice,
     MemorySettingsPane,
     MemoryImportDialog,
     parseMemoryExport,

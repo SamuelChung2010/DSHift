@@ -8,6 +8,47 @@
 
 const VOICE_FALLBACK_SECONDS = 120
 const VOICE_FALLBACK_BYTES = 8 * 1024 * 1024
+const VOICE_DEVICE_STORAGE = 'deepseek-chat.voice-device'
+
+function voiceReadStoredDevice() {
+  try {
+    return typeof window === 'undefined' ? '' : (window.localStorage.getItem(VOICE_DEVICE_STORAGE) ?? '')
+  } catch {
+    return ''
+  }
+}
+
+let voiceDeviceId = voiceReadStoredDevice()
+
+/** Persist one input device choice; the empty id means the system default. */
+function voiceSetDevice(deviceId) {
+  voiceDeviceId = typeof deviceId === 'string' ? deviceId : ''
+  try {
+    if (typeof window === 'undefined') return
+    if (voiceDeviceId === '') window.localStorage.removeItem(VOICE_DEVICE_STORAGE)
+    else window.localStorage.setItem(VOICE_DEVICE_STORAGE, voiceDeviceId)
+  } catch {
+    // Storage is optional; the in-memory choice still applies.
+  }
+}
+
+/**
+ * List recordable inputs. Labels are only exposed after permission, so the
+ * settings button requests a short stream before enumerating.
+ */
+async function voiceListInputs({ requestPermission = false } = {}) {
+  if (typeof navigator === 'undefined' || navigator.mediaDevices === undefined
+    || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+    return []
+  }
+  if (requestPermission) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    stream.getTracks().forEach(track => track.stop())
+  }
+  const devices = await navigator.mediaDevices.enumerateDevices()
+  return devices.filter(device => device.kind === 'audioinput'
+    && device.deviceId !== '' && device.deviceId !== 'default')
+}
 
 function formatVoiceClock(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0))
@@ -73,6 +114,10 @@ class VoiceCapture {
     this.stream = undefined
     this.recorder = undefined
     this.context = undefined
+    this.analyser = undefined
+    this.source = undefined
+    this.levelData = undefined
+    this.label = ''
     this.chunks = []
     this.disposed = false
     this.stopping = false
@@ -80,17 +125,19 @@ class VoiceCapture {
     this.onTrackEnded = () => this.interrupt()
   }
 
-  async start() {
+  async start(deviceId) {
     if (typeof window !== 'undefined' && window.isSecureContext === false) throw new VoiceRecordingError('insecure')
     if (typeof navigator === 'undefined' || navigator.mediaDevices === undefined
       || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       throw new VoiceRecordingError('unsupported')
     }
     if (typeof MediaRecorder === 'undefined') throw new VoiceRecordingError('unsupported')
+    const constraints = { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
+    if (typeof deviceId === 'string' && deviceId !== '') constraints.deviceId = { exact: deviceId }
     let stream
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        audio: constraints,
         video: false,
       })
     } catch (error) {
@@ -101,6 +148,7 @@ class VoiceCapture {
       throw new VoiceRecordingError('cancelled')
     }
     this.stream = stream
+    this.label = stream.getAudioTracks()[0]?.label ?? ''
     const AudioContextClass = (typeof window !== 'undefined' && (window.AudioContext ?? window.webkitAudioContext)) || undefined
     if (AudioContextClass === undefined) {
       this.cancel()
@@ -108,6 +156,20 @@ class VoiceCapture {
     }
     try {
       this.context = new AudioContextClass()
+      try {
+        this.analyser = this.context.createAnalyser()
+        this.analyser.fftSize = 512
+        this.analyser.smoothingTimeConstant = 0.35
+        this.source = this.context.createMediaStreamSource(stream)
+        this.source.connect(this.analyser)
+        this.levelData = new Float32Array(this.analyser.fftSize)
+        if (this.context.state === 'suspended') void this.context.resume().catch(() => {})
+      } catch {
+        // A meter is optional; recording continues without it.
+        this.analyser = undefined
+        this.source = undefined
+        this.levelData = undefined
+      }
       const mimeType = voicePickMimeType()
       try {
         this.recorder = mimeType === '' ? new MediaRecorder(stream) : new MediaRecorder(stream, { mimeType })
@@ -126,6 +188,19 @@ class VoiceCapture {
       this.cancel()
       throw new VoiceRecordingError('unsupported', error)
     }
+  }
+
+  /** Current input loudness, scaled for a compact meter (0..1). */
+  level() {
+    if (this.analyser === undefined || this.levelData === undefined) return 0
+    if (typeof this.analyser.getFloatTimeDomainData !== 'function') return 0
+    this.analyser.getFloatTimeDomainData(this.levelData)
+    let sum = 0
+    for (let index = 0; index < this.levelData.length; index += 1) {
+      const value = this.levelData[index]
+      sum += value * value
+    }
+    return Math.min(1, Math.sqrt(sum / this.levelData.length) * 6)
   }
 
   interrupt() {
@@ -178,6 +253,7 @@ class VoiceCapture {
         throw new VoiceRecordingError('decode', error)
       }
       if (this.disposed) throw new VoiceRecordingError('cancelled')
+      if (Number.isFinite(decoded.duration) && decoded.duration < 0.3) throw new VoiceRecordingError('empty')
       const seconds = Math.max(0.05, Math.min(decoded.duration, maxSeconds))
       const frames = Math.max(1, Math.floor(seconds * 16000))
       const OfflineContext = (typeof window !== 'undefined' && (window.OfflineAudioContext ?? window.webkitOfflineAudioContext)) || undefined
@@ -189,7 +265,16 @@ class VoiceCapture {
       source.start()
       const rendered = await offline.startRendering()
       if (this.disposed) throw new VoiceRecordingError('cancelled')
-      return encodeVoiceWave(rendered.getChannelData(0))
+      const samples = rendered.getChannelData(0)
+      let peak = 0
+      for (let index = 0; index < samples.length; index += 1) {
+        const value = Math.abs(samples[index])
+        if (value > peak) peak = value
+      }
+      // A dead input (wrong device, muted jack, or a virtual microphone)
+      // otherwise reaches the service as silence and returns "no speech".
+      if (peak < 0.0005) throw new VoiceRecordingError('silent')
+      return encodeVoiceWave(samples)
     } finally {
       await this.dispose()
     }
@@ -208,6 +293,10 @@ class VoiceCapture {
     }
     this.stopTracks()
     this.recorder = undefined
+    try { this.source?.disconnect() } catch { /* already disconnected */ }
+    this.source = undefined
+    this.analyser = undefined
+    this.levelData = undefined
     const context = this.context
     this.context = undefined
     if (context !== undefined && context.state !== 'closed') {
@@ -220,6 +309,10 @@ class VoiceCapture {
     this.disposed = true
     this.stopTracks()
     this.recorder = undefined
+    try { this.source?.disconnect() } catch { /* already disconnected */ }
+    this.source = undefined
+    this.analyser = undefined
+    this.levelData = undefined
     const context = this.context
     this.context = undefined
     if (context !== undefined && context.state !== 'closed') {
@@ -277,6 +370,7 @@ function voiceErrorForRecording(error) {
     unsupported: 'unsupported',
     insecure: 'insecure',
     empty: 'empty',
+    silent: 'silent',
     interrupted: 'interrupted',
     decode: 'decode',
     cancelled: 'cancelled',
@@ -317,6 +411,7 @@ function voiceErrorKey(code) {
     'insecure': 'voiceInsecure',
     'too-large': 'voiceTooLarge',
     'empty': 'voiceEmpty',
+    'silent': 'voiceSilent',
     'interrupted': 'voiceInterrupted',
     'decode': 'voiceApiInvalid',
     'not-configured': 'voiceNotConfigured',
@@ -333,6 +428,7 @@ function voiceErrorKey(code) {
 
 function voiceCanOpenSettings(code) {
   return code === 'not-configured' || code === 'api-auth' || code === 'api-balance'
+    || code === 'silent' || code === 'missing'
 }
 
 function voiceMessage(t, voice) {
@@ -395,7 +491,7 @@ async function voiceStart(textareaRef) {
   voiceCursor = node !== null && typeof node.selectionStart === 'number'
     ? Math.min(node.selectionStart, draft.length)
     : draft.length
-  voiceSet({ phase: 'requesting', code: '', message: '', elapsed: 0 })
+  voiceSet({ phase: 'requesting', code: '', message: '', elapsed: 0, deviceLabel: '', level: 0 })
   const capture = new VoiceCapture((kind) => {
     if (generation !== voiceGeneration) return
     if (chatStore.state.voice?.phase !== 'recording') return
@@ -406,7 +502,7 @@ async function voiceStart(textareaRef) {
   })
   voiceCapture = capture
   try {
-    await capture.start()
+    await capture.start(voiceDeviceId)
   } catch (error) {
     if (generation !== voiceGeneration) {
       capture.cancel()
@@ -426,15 +522,18 @@ async function voiceStart(textareaRef) {
     return
   }
   voiceStartedAt = Date.now()
-  voiceSet({ phase: 'recording', code: '', message: '', elapsed: 0 })
+  voiceSet({ phase: 'recording', code: '', message: '', elapsed: 0, deviceLabel: capture.label, level: 0 })
   voiceTimer = setInterval(() => {
     if (generation !== voiceGeneration) return
     const current = chatStore.state.voice
     if (current === null || current.phase !== 'recording') return
     const elapsed = Math.min(voiceMaxSeconds, Math.floor((Date.now() - voiceStartedAt) / 1000))
-    chatStore.set({ voice: { ...current, elapsed } })
+    const level = capture.level()
+    if (current.elapsed !== elapsed || Math.abs((current.level ?? 0) - level) >= 0.01) {
+      chatStore.set({ voice: { ...current, elapsed, level } })
+    }
     if (elapsed >= voiceMaxSeconds) void voiceStop()
-  }, 500)
+  }, 100)
 }
 
 async function voiceStop() {
@@ -534,6 +633,8 @@ function VoiceBanner() {
   const error = voice.phase === 'error'
   const message = error ? voiceMessage(t, voice) : t(voice.phase === 'requesting' ? 'voiceRequesting' : voice.phase === 'recording' ? 'voiceRecording' : 'voiceTranscribing')
   const actionLabel = recording ? t('voiceStop') : error ? t('voiceClose') : t('voiceCancel')
+  const deviceLabel = typeof voice.deviceLabel === 'string' ? voice.deviceLabel : ''
+  const level = Math.max(0, Math.min(1, Number(voice.level) || 0))
   const action = () => {
     if (recording) void voiceStop()
     else voiceCancel()
@@ -549,6 +650,19 @@ function VoiceBanner() {
         ? h(Icon, { name: 'warning', size: 14 })
         : h(Spinner, { size: 12 }),
     h('span', { className: 'dsc-voice-message', title: message }, message),
+    recording && deviceLabel !== ''
+      ? h('span', { className: 'dsc-voice-device', title: deviceLabel }, deviceLabel)
+      : null,
+    recording
+      ? h('span', {
+          className: 'dsc-voice-meter',
+          role: 'meter',
+          'aria-label': t('voiceInputLevel'),
+          'aria-valuemin': 0,
+          'aria-valuemax': 100,
+          'aria-valuenow': Math.round(level * 100),
+        }, h('span', { className: 'dsc-voice-meter-fill', style: { width: `${Math.round(level * 100)}%` } }))
+      : null,
     recording
       ? h('span', { className: 'dsc-voice-timer' }, `${formatVoiceClock(voice.elapsed)} / ${formatVoiceClock(voiceMaxSeconds)}`)
       : null,
