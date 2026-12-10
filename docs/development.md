@@ -99,7 +99,7 @@ Beta 4 的性能数据和根因分析见 [docs/perf/long-chat-performance.md](pe
 3. `npm pack` 生成 `.tgz`；解压后压缩为 `.zip`；生成 `SHA256SUMS.txt`、`PACKAGE_CONTENTS.txt` 与验证记录。
 4. 在 GitHub Release 发布 tag 与安装包；安装包可以在 DSH Plugins 页面或 `plugin_manager install_bundle` 使用。
 
-发布包只包含 `package.json` 的 `files` 列表：`index.js`、`client.js`、`lib`、`docs`、`cordis.patch.yml`、`locale`、`icon.svg`、`README.md`（以及本次文档重构加入的 `README.en.md` / `CHANGELOG.md` / `assets/dshift-readme.gif`）。不要把 `.release/`、测试夹具或真实聊天记录提交进仓库。
+发布包只包含 `package.json` 的 `files` 列表：`index.js`、`client.js`、`lib`、`cordis.patch.yml`、`locale`、`icon.svg`、`README.md` / `README.en.md` / `CHANGELOG.md`，以及 `docs` 下的用户文档与性能报告。不要打包演示 GIF、`docs/perf` 下的原始测试 JSON、测试夹具或真实聊天记录。
 
 ## 文档维护
 

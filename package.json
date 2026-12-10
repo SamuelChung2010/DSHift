@@ -1,13 +1,13 @@
 {
   "name": "@samuelchung2010/dshift",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "MIT",
   "type": "module",
   "main": "./index.js",
   "publishConfig": {
     "access": "public"
   },
-  "description": "DSHift: a native DeepSeek Chat mode for DeepSeek Harness, with chat-export import, long-term memory, deep thinking, web search, file upload, and persistent history.",
+  "description": "DSHift: a native DeepSeek Chat mode for DeepSeek Harness, with voice input, chat-export import, long-term memory, deep thinking, web search, file upload, and persistent history.",
   "repository": {
     "type": "git",
     "url": "https://github.com/SamuelChung2010/DSHift.git"
@@ -27,14 +27,19 @@
     "index.js",
     "client.js",
     "lib",
-    "docs",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
-    "assets/dshift-readme.gif"
+    "docs/architecture.md",
+    "docs/configuration.md",
+    "docs/development.md",
+    "docs/limitations.md",
+    "docs/memory-integration.md",
+    "docs/user-guide.md",
+    "docs/perf/long-chat-performance.md"
   ],
   "dsh": {
     "bundle": {

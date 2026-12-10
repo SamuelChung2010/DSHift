@@ -8,7 +8,9 @@
 
 **Go from conversation to action inside DeepSeek Harness.**
 
-DSHift adds a native **DeepSeek Chat mode** alongside Agent mode in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Import DeepSeek chat history, bring long-term memory over from other platforms, and hand conversations off to Agent as tasks.
+DSHift adds a native **DeepSeek Chat mode** alongside Agent mode in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Import DeepSeek chat history, bring long-term memory over from other platforms, and hand conversations off to Agent as tasks. Since v0.4.0, Chat also supports **voice input**.
+
+> **v0.4.0 Beta — Voice Input**: click the microphone and speak; the transcript is inserted into the current draft. Device selection, a live level meter, and local silence detection are included.
 
 ## Quick start
 
@@ -30,13 +32,22 @@ You can also pick this repository directory from DSH **Plugins**, or install the
 
 Restart DSH or reload the plugin after installing the Host half; the browser side may ask for a refresh the first time.
 
-![DSHift interface demo](assets/dshift-readme.gif)
+![DSHift interface demo](https://raw.githubusercontent.com/SamuelChung2010/DSHift/main/assets/dshift-readme.gif)
 
 ## Core features
 
 ### Chat and Agent, side by side
 
 The shared `Chat | Agent` switch moves between two views in the same window. Chat has its own conversations, search, drafts, and composer. Agent has its own sessions and workspaces. Switching preserves unsent drafts. The switch appears only on blank pages. Opening an existing conversation or sending the first message hides only the switch. It reappears when you return to a blank page.
+
+### Voice input
+
+Click the microphone to the right of the Chat composer to start recording, and click it again to stop. The browser converts the recording to 16 kHz mono PCM16 WAV and sends it through the DSH Host proxy to DeepSeek `/v1/tools/asr`. The transcript is inserted at the current caret without replacing existing text or sending automatically.
+
+- Recording shows a timer, the active microphone, and a live level meter; cancel at any time. Switching conversations or modes stops the task and releases the microphone.
+- One recording can be up to 120 seconds / 8 MiB. Recognition is non-streaming.
+- **Settings → Voice input** lists and selects microphones. A local silence check runs after recording, so a wrong or muted device is reported before upload.
+- Speech recognition uses a DeepSeek API key only (`DEEPSEEK_CHAT_API_KEY` or `DEEPSEEK_API_KEY`); the DSH account sign-in token is not accepted.
 
 ### Chat → Agent handoff
 
@@ -84,16 +95,18 @@ On a blank page, the shared `Chat | Agent` switch appears at the top. Chat needs
 2. `DEEPSEEK_API_KEY` from the DSH credential store or environment
 3. The signed-in DeepSeek account token
 
-API keys stay in the DSH Host process and are never sent to the browser. Enter sends, Shift + Enter inserts a newline, and the send key can be changed to Ctrl + Enter. Enter during an IME composition commits the candidate; it does not send.
+API keys stay in the DSH Host process and are never sent to the browser. Enter sends, Shift + Enter inserts a newline, and the send key can be changed to Ctrl + Enter. Enter during an IME composition commits the candidate; it does not send. Voice input is the exception: it uses an API key only, never the account token.
 
 See the [user guide](docs/user-guide.md) for everyday workflows and [configuration](docs/configuration.md) for authentication and options. The detailed guides are currently written in Chinese.
 
 ## Privacy, compatibility, and limitations
 
 - Chat history, long-term memory, import staging, and imported images stay under `$DSH_HOME/deepseek-chat/`; import ZIPs are never uploaded. Chat, web search, file parsing, and memory extraction call the DeepSeek API on demand and may incur usage costs.
+- Voice input sends the current recording to the DeepSeek ASR endpoint. Audio is processed in browser memory only; it is not written to disk or saved in chat history.
 - DSHift is an independent plugin verified on DSH `0.2.2-rc.5`. The Windows and macOS desktop interfaces were checked on real devices. The Web UI has undergone limited performance testing. Full Web compatibility still needs verification.
 - Math support is a chat-focused LaTeX subset. Mermaid covers flowcharts, sequence diagrams, pie charts, and basic class diagrams; unsupported syntax falls back to source instead of failing.
 - Stop a running answer before switching conversations or editing messages. `deepseek-v4-pro` does not support image understanding.
+- Voice input is non-streaming, up to 120 seconds / 8 MiB. It requires an API key, and the available microphones depend on which input devices the operating system exposes.
 - The first mount of a 500-message dense conversation still takes about 3 seconds; that one-time cost is outside the typing path.
 
 See [limitations](docs/limitations.md) for the full list and platform/test boundaries.

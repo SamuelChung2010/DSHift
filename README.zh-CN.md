@@ -8,7 +8,9 @@
 
 **从对话到行动，都在 DeepSeek Harness 内完成。**
 
-DSHift 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）加入原生 **DeepSeek Chat 模式**，与 Agent 模式并列。你可以导入 DeepSeek 聊天记录、跨平台迁移长期记忆，并把讨论直接交给 Agent 执行。
+DSHift 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）加入原生 **DeepSeek Chat 模式**，与 Agent 模式并列。你可以导入 DeepSeek 聊天记录、跨平台迁移长期记忆，并把讨论直接交给 Agent 执行。从 v0.4.0 起，Chat 还支持 **语音输入**。
+
+> **v0.4.0 Beta — Voice Input**：点击麦克风说话，转写结果直接插入当前草稿；支持设备选择、实时电平与本地静音检测。
 
 ## 快速开始
 
@@ -30,13 +32,22 @@ dsh plugin add github:SamuelChung2010/DSHift
 
 安装 Host 端后重启 DSH 或重载插件；浏览器端首次可能提示刷新。
 
-![DSHift 界面演示](assets/dshift-readme.gif)
+![DSHift 界面演示](https://raw.githubusercontent.com/SamuelChung2010/DSHift/main/assets/dshift-readme.gif)
 
 ## 核心特色
 
 ### Chat 与 Agent 双模式
 
 使用顶部的 `Chat | Agent` 切换器，可以在同一窗口内切换两套独立界面。Chat 有自己的会话、搜索、草稿与输入框，Agent 有自己的会话和工作区。切换时会保留未发送的内容。切换器仅在空白页显示。进入已有会话或发送第一条消息后，只有切换器会自动隐藏，返回空白页时会重新显示。
+
+### 语音输入
+
+在 Chat 输入框右侧点击麦克风开始录音，再次点击停止。录音在浏览器内转为 16 kHz 单声道 PCM16 WAV，经 DSH Host 代理调用 DeepSeek `/v1/tools/asr` 转写；结果插入当前草稿的光标处，不覆盖已有文字，也不会自动发送。
+
+- 录音时显示计时、当前麦克风与实时电平；可随时取消，切换会话或模式会中止任务并释放麦克风。
+- 单次最长 120 秒、最大 8 MiB，非流式识别。
+- 在 **设置 → 语音输入** 中可检测并选择麦克风；录音结束会先做本地静音检测，选错设备或麦克风静音时直接提示。
+- 语音识别只使用 DeepSeek API Key（`DEEPSEEK_CHAT_API_KEY` 或 `DEEPSEEK_API_KEY`），不接受 DSH 账号登录令牌。
 
 ### Chat → Agent 任务交接
 
@@ -84,16 +95,18 @@ Beta 4 重做了客户端订阅与渲染隔离：输入草稿不再触发历史�
 2. DSH 凭证库 / 环境变量中的 `DEEPSEEK_API_KEY`
 3. 已登录的 DeepSeek 账号令牌
 
-API Key 只在 DSH Host 进程中使用，不会发送到浏览器。输入框默认 Enter 发送、Shift + Enter 换行，可在设置中改为 Ctrl + Enter 发送；中文/日文输入法组合文字时 Enter 只确认候选，不会误发。
+API Key 只在 DSH Host 进程中使用，不会发送到浏览器。输入框默认 Enter 发送、Shift + Enter 换行，可在设置中改为 Ctrl + Enter 发送；中文/日文输入法组合文字时 Enter 只确认候选，不会误发。语音输入是例外：它只使用 API Key，不使用账号登录令牌。
 
 更多操作见 [用户指南](docs/user-guide.md)，认证与配置细节见 [配置说明](docs/configuration.md)。
 
 ## 隐私、兼容性与限制
 
 - 聊天历史、长期记忆、导入暂存与图片都保存在本机 `$DSH_HOME/deepseek-chat/`；导入 ZIP 不上传。聊天、联网搜索、文件解析和记忆提取会按需调用 DeepSeek API，可能产生用量费用。
+- 语音输入会把当次录音发送给 DeepSeek ASR 接口；录音只在浏览器内存中处理，不写入磁盘，也不会保存到聊天历史。
 - DSHift 不是 DeepSeek 官方产品。当前在 DSH `0.2.2-rc.5` 上验证，Windows 与 macOS 桌面界面已实机核对。Web 端已完成部分性能测试，完整兼容性仍待验证。
 - 数学公式是面向聊天的 LaTeX 子集；Mermaid 支持流程图、时序图、饼图和基础类图；更复杂的语法会回退为源码而不是报错。
 - 生成过程中需要先停止回答，才能切换会话或编辑消息；`deepseek-v4-pro` 不支持图片理解。
+- 语音输入为单次非流式识别，最长 120 秒 / 8 MiB；需要 API Key，且可用麦克风取决于操作系统是否枚举该设备。
 - 长会话首次挂载（500 条密集内容）仍约 3 秒，这是一次性成本，不在输入路径。
 
 完整限制、平台差异与测试边界见 [已知限制](docs/limitations.md)。
