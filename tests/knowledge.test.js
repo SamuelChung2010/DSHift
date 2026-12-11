@@ -51,7 +51,7 @@ async function newService(data) {
 
 test('a joined course label matches a spaced folder name', () => {
   const path = 'AP Physics 2/Unit 12/Unit 12 Magnetism and Electromagnetism.pdf'
-  for (const query of ['Unit12', 'Unit-12', 'Unit 12']) {
+  for (const query of ['Unit12', 'Unit-12', 'Unit 12', 'Physics2unit12', 'Physics2的Unit12']) {
     assert.ok(scorePath(path, searchTokens(query)) > 0, `${query} should match ${path}`)
   }
   assert.ok(
