@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { KnowledgeService, KnowledgeError } from '../lib/knowledge.js'
 import { readKnowledgeBytes, scanKnowledgeFiles } from '../lib/knowledge-files.js'
+import { scorePath, searchTokens } from '../lib/knowledge-text.js'
 import { ChatStore } from '../lib/store.js'
 import { buildZip } from './support/export-fixture.js'
 
@@ -47,6 +48,17 @@ async function newService(data) {
   await service.load()
   return service
 }
+
+test('a joined course label matches a spaced folder name', () => {
+  const path = 'AP Physics 2/Unit 12/Unit 12 Magnetism and Electromagnetism.pdf'
+  for (const query of ['Unit12', 'Unit-12', 'Unit 12']) {
+    assert.ok(scorePath(path, searchTokens(query)) > 0, `${query} should match ${path}`)
+  }
+  assert.ok(
+    scorePath('AP Physics 2/Unit 12/Unit 12 Magnetism.pdf', searchTokens('Unit12'))
+      > scorePath('AP Physics 2/Unit 13/Unit 13 Optics.pdf', searchTokens('Unit12')),
+  )
+})
 
 test('scan lists only supported files and never follows hidden or heavy folders', async (t) => {
   const { root } = await makeFixture(t)

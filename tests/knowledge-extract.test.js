@@ -80,6 +80,27 @@ test('reads the text layer of a simple-font PDF', () => {
   assert.match(result.pages[0].text, /Faraday law/)
 })
 
+test('reads a FlateDecode stream that follows a CRLF line ending', () => {
+  const content = 'BT /F1 12 Tf 72 720 Td (CRLF text layer) Tj ET'
+  const compressed = deflateSync(Buffer.from(content, 'latin1'))
+  const before = Buffer.from([
+    '%PDF-1.4',
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj',
+    `4 0 obj << /Filter /FlateDecode /Length ${compressed.length} >>\r\nstream\r\n`,
+  ].join('\n'), 'latin1')
+  const after = Buffer.from([
+    '\r\nendstream endobj',
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+    'trailer << /Root 1 0 R >>',
+    '%%EOF',
+  ].join('\n'), 'latin1')
+  const result = extractPdfText(Buffer.concat([before, compressed, after]))
+  assert.equal(result.pages.length, 1)
+  assert.match(result.pages[0].text, /CRLF text layer/)
+})
+
 test('refuses an encrypted PDF instead of guessing its text', () => {
   const pdf = buildPdf({ pages: ['BT /F1 12 Tf (secret) Tj ET'], encrypt: true })
   assert.throws(() => extractPdfText(pdf), error => error instanceof PdfTextError && error.code === 'ENCRYPTED')
