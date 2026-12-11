@@ -750,6 +750,68 @@ function ArtifactBlock({ artifact }) {
   )
 }
 
+/**
+ * Read-only provenance for one answer's local knowledge excerpts.
+ *
+ * The list is stored with the reply, so a reload still shows exactly which
+ * files the Host searched; it never becomes part of the model context again.
+ */
+function knowledgeLocatorLabel(source, t) {
+  if (!Array.isArray(source?.pages) || source.pages.length === 0) return ''
+  const pages = source.pages.join('、')
+  if (source.kind === 'slide') return t('knowledgeLocatorSlide', { pages })
+  if (source.kind === 'page') return t('knowledgeLocatorPage', { pages })
+  return ''
+}
+
+function KnowledgePanel({ knowledge }) {
+  const t = useT()
+  const [open, setOpen] = React.useState(false)
+  if (knowledge === null || typeof knowledge !== 'object') return null
+  const sources = Array.isArray(knowledge.sources) ? knowledge.sources : []
+  const bases = Array.isArray(knowledge.bases) ? knowledge.bases : []
+  if (sources.length === 0) {
+    return h('div', { className: cx('dsc-knowledge-note', 'is-empty', knowledge.failed === true && 'is-warning') },
+      h(Icon, { name: 'book', size: 14 }),
+      h('span', null, knowledge.failed === true ? t('knowledgeSourceFailed') : t('knowledgeSourceEmpty')),
+      bases.length > 0 ? h('span', { className: 'dsc-knowledge-note-bases' }, bases.join('、')) : null,
+    )
+  }
+  return h('div', { className: cx('dsc-knowledge-sources', open && 'is-open') },
+    h('button', {
+      type: 'button',
+      className: 'dsc-knowledge-sources-toggle',
+      'aria-expanded': open,
+      title: t('knowledgeSourcesToggle'),
+      onClick: () => setOpen(value => !value),
+    },
+      h(Icon, { name: 'book', size: 14 }),
+      h('span', null, t('knowledgeSourceSummary', { count: sources.length })),
+      h(Icon, { name: 'chevronDown', size: 12, className: cx('dsc-knowledge-chevron', open && 'is-open') }),
+    ),
+    open
+      ? h('div', { className: 'dsc-knowledge-sources-body' },
+          h('ul', { className: 'dsc-knowledge-source-list' }, sources.map(source => {
+            const locator = knowledgeLocatorLabel(source, t)
+            return h('li', {
+              key: `${source.index}-${source.relativePath}`,
+              className: 'dsc-knowledge-source',
+            },
+              h('span', { className: 'dsc-knowledge-source-index' }, String(source.index ?? '')),
+              h('div', { className: 'dsc-knowledge-source-info' },
+                h('span', { className: 'dsc-knowledge-source-name' }, source.name),
+                h('span', { className: 'dsc-knowledge-source-path' },
+                  [source.baseName, source.relativePath].filter(Boolean).join(' · ')),
+                locator ? h('span', { className: 'dsc-knowledge-source-locator' }, locator) : null,
+              ),
+            )
+          })),
+          h('p', { className: 'dsc-knowledge-source-note' }, t('knowledgeSourceNote')),
+        )
+      : null,
+  )
+}
+
 function AssistantMessage({ message, streaming, isLast, canRegenerate, highlighted }) {
   const t = useT()
   const [copied, setCopied] = React.useState(false)
@@ -830,6 +892,9 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
             h(Icon, { name: 'warning', size: 15 }),
             h('span', null, noticeBlocks.map(block => block.text).join('\n')),
           )
+        : null,
+      !refused && message.knowledge !== undefined && message.knowledge !== null
+        ? h(KnowledgePanel, { knowledge: message.knowledge })
         : null,
       sources.length > 0 && !refused
         ? h(SourcePanel, {
@@ -1151,6 +1216,13 @@ function Composer() {
   const auth = useChat(state => state.auth)
   const sendKey = useChat(state => state.sendKey)
   const documents = useChat(state => state.documents)
+  const knowledgeBases = useChat(state => state.knowledge.bases)
+  const knowledgeSelected = useChat(state => state.knowledge.selected)
+  const activeKnowledge = React.useMemo(
+    () => (Array.isArray(knowledgeBases) ? knowledgeBases : [])
+      .filter(base => Array.isArray(knowledgeSelected) && knowledgeSelected.includes(base.id)),
+    [knowledgeBases, knowledgeSelected],
+  )
   // Menu entries read the live store when they render; this selection only
   // decides when a capability change (settings, model, catalog) is worth a
   // composer render. Draft and stream frames are not part of it.
@@ -1231,6 +1303,30 @@ function Composer() {
       },
     },
       h('div', { className: 'dsc-composer-main' },
+        activeKnowledge.length > 0
+          ? h('div', { className: 'dsc-kb-rail' }, activeKnowledge.map(base => h('span', {
+              key: base.id,
+              className: cx('dsc-kb-chip', base.missing && 'is-missing'),
+            },
+              h('button', {
+                type: 'button',
+                className: 'dsc-kb-chip-label',
+                title: t('knowledgeTagOpen'),
+                onClick: () => chatActions.openKnowledge(),
+              },
+                h(Icon, { name: 'book', size: 12 }),
+                h('span', { className: 'dsc-kb-chip-name' }, base.name),
+                base.missing ? h('span', { className: 'dsc-kb-chip-warn' }, t('knowledgeMissing')) : null,
+              ),
+              h('button', {
+                type: 'button',
+                className: 'dsc-kb-chip-remove',
+                title: t('knowledgeRemove'),
+                'aria-label': t('knowledgeRemove'),
+                onClick: () => { void chatActions.toggleKnowledgeBase(base.id) },
+              }, h(Icon, { name: 'close', size: 11 })),
+            )))
+          : null,
         attachments.length > 0
           ? h('div', { className: 'dsc-attach-rail' }, attachments.map(file => (
               h(AttachmentCard, {
@@ -2411,6 +2507,7 @@ function ChatRoot() {
   const archiveOpen = useChat(state => state.archiveOpen)
   const importOpen = useChat(state => state.importOpen)
   const importMemoryOpen = useChat(state => state.importMemoryOpen)
+  const knowledgeOpen = useChat(state => state.knowledge.open)
   const preview = useChat(state => state.preview)
   const [resizing, setResizing] = React.useState(false)
   const rootRef = React.useRef(null)
@@ -2460,6 +2557,10 @@ function ChatRoot() {
         }
         if (chatStore.state.menu !== null) {
           chatActions.closeMenu()
+          return
+        }
+        if (chatStore.state.knowledge.open === true) {
+          chatActions.closeKnowledge()
           return
         }
         if (chatStore.state.folderPrompt !== null) {
@@ -2567,6 +2668,7 @@ function ChatRoot() {
     folderAdd !== null ? h(FolderAddDialog, null) : null,
     archiveOpen ? h(ArchiveDialog, null) : null,
     importOpen ? h(ImportDialog, null) : null,
+    knowledgeOpen ? h(KnowledgeDialog, null) : null,
     importMemoryOpen
       ? h(ImportMemoryDialog, { onClose: () => chatActions.closeImportMemory() })
       : null,

@@ -8,9 +8,9 @@
 
 **Go from conversation to action inside DeepSeek Harness.**
 
-DSHift adds a native **DeepSeek Chat mode** alongside Agent mode in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Import DeepSeek chat history, bring long-term memory over from other platforms, and hand conversations off to Agent as tasks. Since v0.4.0, Chat also supports **voice input**.
+DSHift adds a native **DeepSeek Chat mode** alongside Agent mode in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Import DeepSeek chat history, bring long-term memory over from other platforms, and hand conversations off to Agent as tasks. Since v0.4.0, Chat also supports **voice input**; v0.5.0 adds **local read-only knowledge bases** (in development, awaiting review).
 
-> **v0.4.0 Beta — Voice Input**: click the microphone and speak; the transcript is inserted into the current draft. Device selection, a live level meter, and local silence detection are included.
+> **v0.5.0 (in development) — Knowledge Base**: add one or more local folders and Chat will find relevant courseware and notes for your question, read only the needed excerpts, and cite the source. The original files stay read-only.
 
 ## Quick start
 
@@ -57,6 +57,16 @@ When the discussion is ready, click **Hand off to Agent**. DSHift turns it into 
 
 Turn on **Documents** in the Chat composer to create or edit Word, Excel, and PowerPoint files, or to generate a PDF. Track progress and send additional instructions while the task runs. When it finishes, open or download the files from chat, or preview supported formats.
 
+### Local knowledge base
+
+Choose **Knowledge Base** from the composer's **+** menu and add a local folder with the native directory picker, for example `C:\Users\Zhong\iCloudDrive\School\Grade 11`. Ask a question in that conversation and Chat finds the relevant files in the enabled folders, reads the needed excerpts, and answers from the original material without a manual upload each time.
+
+- Multiple knowledge bases, enabled per conversation. The composer shows the active bases, and each conversation keeps its own selection.
+- PDF, PPTX, DOCX, TXT, and MD are supported first. Answers cite the file name and, when available, the PDF page or PPTX slide number.
+- Search and text extraction run on this machine. Only the few excerpts matching the question are sent with the turn; the whole folder is never uploaded.
+- Folders are accessed read-only. The Host proves the resolved path stays inside the chosen root and rejects traversal and symbolic-link or junction escapes; neither scanning nor reading writes, renames, deletes, or moves an original file.
+- When nothing matches, the answer says so explicitly instead of pretending to have read the courseware.
+
 ### Long-term memory and migration
 
 Cross-conversation memory is stored locally, separately from chat history. Long-term memory is on by default, and **automatic extraction is off by default**. You can enable extraction in **Chat settings**. DSHift supports relevance-based memory injection, Memory Summary, Ask or Update, and imports from ChatGPT / Claude / Gemini. Turning off long-term memory stops retrieval, injection, and extraction.
@@ -101,12 +111,14 @@ See the [user guide](docs/user-guide.md) for everyday workflows and [configurati
 
 ## Privacy, compatibility, and limitations
 
-- Chat history, long-term memory, import staging, and imported images stay under `$DSH_HOME/deepseek-chat/`; import ZIPs are never uploaded. Chat, web search, file parsing, and memory extraction call the DeepSeek API on demand and may incur usage costs.
+- Chat history, long-term memory, import staging, and imported images stay under `$DSH_HOME/deepseek-chat/`. Knowledge base configuration lives in `knowledge.json` in the same directory; the folders themselves stay where they are. Import ZIPs are never uploaded. Chat, web search, file parsing, and memory extraction call the DeepSeek API on demand and may incur usage costs.
+- Knowledge base search and text extraction run locally. Only the matching excerpts are added to the current request as context, and each answer lists the files that were actually used.
 - Voice input sends the current recording to the DeepSeek ASR endpoint. Audio is processed in browser memory only; it is not written to disk or saved in chat history.
 - DSHift is an independent plugin verified on DSH `0.2.2-rc.5`. The Windows and macOS desktop interfaces were checked on real devices. The Web UI has undergone limited performance testing. Full Web compatibility still needs verification.
 - Math support is a chat-focused LaTeX subset. Mermaid covers flowcharts, sequence diagrams, pie charts, and basic class diagrams; unsupported syntax falls back to source instead of failing.
 - Stop a running answer before switching conversations or editing messages. `deepseek-v4-pro` does not support image understanding.
 - Voice input is non-streaming, up to 120 seconds / 8 MiB. It requires an API key, and the available microphones depend on which input devices the operating system exposes.
+- The first knowledge base version uses lightweight file-name and body matching, not embeddings or vector RAG. A scanned PDF with no text layer is reported as unreadable; there is no OCR.
 - The first mount of a 500-message dense conversation still takes about 3 seconds; that one-time cost is outside the typing path.
 
 See [limitations](docs/limitations.md) for the full list and platform/test boundaries.
@@ -115,7 +127,7 @@ See [limitations](docs/limitations.md) for the full list and platform/test bound
 
 | Document | Contents |
 | --- | --- |
-| [User guide](docs/user-guide.md) | Chat, search, attachments, sessions, handoff, import, and memory workflows |
+| [User guide](docs/user-guide.md) | Chat, search, attachments, knowledge bases, sessions, handoff, import, and memory workflows |
 | [Architecture](docs/architecture.md) | Host / client split, state, streaming protocol, rendering, and import pipeline |
 | [Configuration](docs/configuration.md) | Authentication, Host options, data storage, and model preferences |
 | [Development](docs/development.md) | Build, tests, checks, performance benchmarking, and local install |

@@ -1004,6 +1004,38 @@ render('ChatRoot-archive', captured.ChatRoot)
 captured.chatStore.set({ archiveOpen: false })
 console.log('ORG_SURFACES_OK')
 
+// ---- local knowledge base dialog and per-answer provenance ----
+captured.chatStore.set({
+  knowledge: {
+    open: true,
+    bases: [
+      { id: 'kb1', name: '高二学习资料', path: 'C:\\Users\\Zhong\\iCloudDrive\\学习\\高二', fileCount: 12, missing: false },
+      { id: 'kb2', name: 'MineGo 开发文档', path: 'C:\\Projects\\MineGo\\docs', fileCount: 3, missing: false },
+    ],
+    selected: ['kb1'],
+    max: 8,
+    loading: false,
+    busy: false,
+    error: '',
+  },
+})
+render('KnowledgeDialog', captured.KnowledgeDialog)
+render('ChatRoot-knowledge', captured.ChatRoot)
+captured.chatStore.set({ knowledge: { ...captured.chatStore.state.knowledge, open: false } })
+render('KnowledgePanel', captured.KnowledgePanel, {
+  knowledge: {
+    empty: false,
+    bases: ['高二学习资料'],
+    sources: [
+      { index: 1, name: 'Unit 13.pptx', relativePath: 'AP Physics 2/Unit 13.pptx', baseName: '高二学习资料', kind: 'slide', pages: [4, 5] },
+    ],
+  },
+})
+render('KnowledgePanel-empty', captured.KnowledgePanel, {
+  knowledge: { empty: true, bases: ['高二学习资料'], sources: [] },
+})
+console.log('KNOWLEDGE_SURFACES_OK')
+
 // ---- edit, regenerate, continue, version switch and search jump ----
 const flowSettings = { authMode: 'auto', thinking: false, search: false, systemPrompt: '' }
 const originalUser = { id: 'u1', role: 'user', content: 'original', files: [], createdAt: 1 }
@@ -1367,8 +1399,8 @@ console.log('COMPOSER_VISION_OK')
 
 // The tool registry is the one extension point; no fake entries exist.
 const toolIds = captured.chatToolDefinitions().map(tool => tool.id)
-if (toolIds.join(',') !== 'upload,web-search,deep-thinking,documents') throw new Error(`unexpected tools: ${toolIds.join(',')}`)
-if (captured.chatMenuTools().map(tool => tool.id).join(',') !== 'upload') throw new Error('the + menu must only contain action tools')
+if (toolIds.join(',') !== 'upload,knowledge-base,web-search,deep-thinking,documents') throw new Error(`unexpected tools: ${toolIds.join(',')}`)
+if (captured.chatMenuTools().map(tool => tool.id).join(',') !== 'upload,knowledge-base') throw new Error('the + menu must only contain action tools')
 if (captured.composerToolDefinitions().map(tool => tool.id).join(',') !== 'web-search,deep-thinking,documents') throw new Error('the composer must own the three quick toggles')
 let ranCustomTool = 0
 const unregister = captured.registerChatTool({
@@ -1382,7 +1414,7 @@ customTool.run()
 if (ranCustomTool !== 1) throw new Error('a registered tool must run its action')
 unregister()
 if (captured.chatToolDefinitions().some(tool => tool.id === 'test-tool')) throw new Error('unregister must remove the tool')
-if (captured.chatToolDefinitions().length !== 4) throw new Error('only implemented tools may be registered')
+if (captured.chatToolDefinitions().length !== 5) throw new Error('only implemented tools may be registered')
 console.log('TOOLS_REGISTRY_OK')
 
 // Model helpers read the Host catalog and clamp to real tiers.

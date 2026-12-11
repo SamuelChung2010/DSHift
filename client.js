@@ -350,6 +350,38 @@ const DICT_ZH = {
   pureThinkingHint: '仅深度思考：先推理，不访问网络',
   toolSearchUnavailable: '当前模型不支持联网搜索',
   toolThinkingUnavailable: '当前模型不支持深度思考',
+  // Local knowledge base
+  knowledgeBase: '知识库',
+  knowledgeBaseHint: '在本机文件夹中查找课件与资料',
+  knowledgeTitle: '知识库',
+  knowledgeSubtitle: '为当前对话选择要检索的本机文件夹。文件始终只读。',
+  knowledgeEmpty: '还没有知识库。添加一个本机文件夹后，Chat 会根据问题自动查找并引用其中的资料。',
+  knowledgeAdd: '添加文件夹…',
+  knowledgeAdding: '正在添加…',
+  knowledgeEnable: '在当前对话启用',
+  knowledgeSelected: '已启用',
+  knowledgeRemove: '移除',
+  knowledgeRemoveTitle: '移除知识库',
+  knowledgeRemoveMessage: '确定移除知识库「{name}」吗？原始文件夹不会被修改或删除。',
+  knowledgeRename: '重命名',
+  knowledgeRenameSave: '保存',
+  knowledgeRenameCancel: '取消',
+  knowledgeMissing: '文件夹不可用',
+  knowledgeFileCount: '{count} 个文件',
+  knowledgePrivacy: '检索与解析在本机完成；只有与本次问题匹配的片段会作为上下文发送给模型。知识库文件始终只读。',
+  knowledgePickerUnavailable: '当前环境没有目录选择器。',
+  knowledgePickFailed: '无法打开目录选择器：{message}',
+  knowledgeAddFailed: '添加知识库失败：{message}',
+  knowledgeLoadFailed: '无法读取知识库：{message}',
+  knowledgeLimit: '最多添加 {count} 个知识库。',
+  knowledgeTagOpen: '管理知识库',
+  knowledgeSourceSummary: '知识库 · {count} 个文件',
+  knowledgeSourceEmpty: '已检索知识库，未找到相关资料',
+  knowledgeSourceFailed: '知识库检索未完成，本次没有读取到资料',
+  knowledgeSourcesToggle: '查看知识库来源',
+  knowledgeSourceNote: '仅匹配片段随提问发送；原始文件保持只读。',
+  knowledgeLocatorSlide: '幻灯片 {pages}',
+  knowledgeLocatorPage: '第 {pages} 页',
   // Document mode
   documents: '文档编辑',
   documentsHint: '创建或编辑 Word、Excel、PPT、PDF 文档',
@@ -971,6 +1003,38 @@ const DICT_EN = {
   pureThinkingHint: 'Thinking only: reason first, no network access',
   toolSearchUnavailable: 'This model cannot search the web',
   toolThinkingUnavailable: 'This model cannot think first',
+  // Local knowledge base
+  knowledgeBase: 'Knowledge Base',
+  knowledgeBaseHint: 'Search local folders for courseware and notes',
+  knowledgeTitle: 'Knowledge Base',
+  knowledgeSubtitle: 'Choose the local folders this conversation may search. Files stay read-only.',
+  knowledgeEmpty: 'No knowledge base yet. Add a local folder and Chat will find relevant material from it when you ask.',
+  knowledgeAdd: 'Add folder…',
+  knowledgeAdding: 'Adding…',
+  knowledgeEnable: 'Use in this conversation',
+  knowledgeSelected: 'Enabled',
+  knowledgeRemove: 'Remove',
+  knowledgeRemoveTitle: 'Remove knowledge base',
+  knowledgeRemoveMessage: 'Remove “{name}”? The original folder will not be changed or deleted.',
+  knowledgeRename: 'Rename',
+  knowledgeRenameSave: 'Save',
+  knowledgeRenameCancel: 'Cancel',
+  knowledgeMissing: 'Folder unavailable',
+  knowledgeFileCount: '{count} files',
+  knowledgePrivacy: 'Search and parsing run on this machine; only excerpts matching this question are sent to the model as context. Knowledge files stay read-only.',
+  knowledgePickerUnavailable: 'This environment has no directory picker.',
+  knowledgePickFailed: 'Could not open the directory picker: {message}',
+  knowledgeAddFailed: 'Could not add the knowledge base: {message}',
+  knowledgeLoadFailed: 'Could not read knowledge bases: {message}',
+  knowledgeLimit: 'You can add at most {count} knowledge bases.',
+  knowledgeTagOpen: 'Manage knowledge bases',
+  knowledgeSourceSummary: 'Knowledge base · {count} files',
+  knowledgeSourceEmpty: 'Searched the knowledge base; no relevant material found',
+  knowledgeSourceFailed: 'Knowledge base search did not finish, so no material was read',
+  knowledgeSourcesToggle: 'View knowledge sources',
+  knowledgeSourceNote: 'Only matching excerpts are sent with the question; the original files stay read-only.',
+  knowledgeLocatorSlide: 'slides {pages}',
+  knowledgeLocatorPage: 'pages {pages}',
   // Document mode
   documents: 'Documents',
   documentsHint: 'Create or edit Word, Excel, PPT and PDF files',
@@ -1423,6 +1487,18 @@ const chatStore = {
     // Composer switches. Document mode is intentionally session-local and off by
     // default, so a normal chat never pays for it.
     documents: false,
+    // Local read-only knowledge bases. `bases` is the machine-wide list from the
+    // Host; `selected` is this conversation's own selection. Both are replaced
+    // wholesale on refresh so one selector compares a small object.
+    knowledge: {
+      open: false,
+      bases: [],
+      selected: [],
+      max: 8,
+      loading: false,
+      busy: false,
+      error: '',
+    },
     // The open document preview, if any.
     preview: null,
     toasts: [],
@@ -1972,6 +2048,15 @@ function upsertSummary(summary) {
  */
 const conversationTurns = new Map()
 
+/**
+ * Knowledge selection per conversation, mirrored locally.
+ *
+ * The Host is authoritative, but switching back to a conversation whose turn is
+ * still running skips the conversation fetch; this map keeps the composer tags
+ * and the next request's selection on the right conversation in that case.
+ */
+const conversationKnowledge = new Map()
+
 function replaceTurnAssistant(turn, reply) {
   turn.messages = turn.messages.map(message => (message.id === reply.id ? reply : message))
   if (chatStore.state.activeId === turn.conversationId) chatStore.set({ messages: turn.messages })
@@ -2108,6 +2193,11 @@ async function ensureBoot(force = false) {
     void refreshUserProfile()
     try {
       const data = await hostJson('/api/deepseek-chat/bootstrap')
+      for (const summary of data.conversations ?? []) {
+        if (typeof summary?.id === 'string' && Array.isArray(summary.knowledgeBaseIds)) {
+          conversationKnowledge.set(summary.id, summary.knowledgeBaseIds)
+        }
+      }
       chatStore.set({
         boot: 'ready',
         bootData: data,
@@ -2125,6 +2215,11 @@ async function ensureBoot(force = false) {
           maxBytes: 8 * 1024 * 1024,
         },
         limits: normalizeLimits(data.limits),
+        knowledge: {
+          ...chatStore.state.knowledge,
+          bases: Array.isArray(data.knowledge?.bases) ? data.knowledge.bases : chatStore.state.knowledge.bases,
+          max: typeof data.knowledge?.maxBases === 'number' ? data.knowledge.maxBases : chatStore.state.knowledge.max,
+        },
       })
       // A signed-out account has no display name: stop showing the last one.
       if (data.auth?.accountSignedIn === false && chatStore.state.userName !== '') {
@@ -2171,6 +2266,10 @@ async function loadConversation(id, { quiet = false, focusMessageId = '' } = {})
     editDraft: '',
     streaming: turn ?? null,
     stopping: turn?.stopping === true,
+    knowledge: {
+      ...chatStore.state.knowledge,
+      selected: conversationKnowledge.get(id) ?? [],
+    },
   }
   if (turn !== undefined) {
     patch.messages = turn.messages
@@ -2192,8 +2291,17 @@ async function loadConversation(id, { quiet = false, focusMessageId = '' } = {})
       conversationLoading: false,
       conversationError: '',
       focusMessage: body.focusMessageId ? { id: body.focusMessageId, at: Date.now() } : null,
+      knowledge: {
+        ...chatStore.state.knowledge,
+        selected: Array.isArray(data.conversation?.knowledgeBaseIds)
+          ? data.conversation.knowledgeBaseIds
+          : chatStore.state.knowledge.selected,
+      },
     }
     if (Array.isArray(data.folders)) next.folders = data.folders
+    if (Array.isArray(data.conversation?.knowledgeBaseIds)) {
+      conversationKnowledge.set(id, data.conversation.knowledgeBaseIds)
+    }
     chatStore.set(next)
   } catch (error) {
     if (sequence !== conversationLoadSequence) return
@@ -2220,7 +2328,13 @@ function openChat() {
 
 function closeChat() {
   handoffSequence += 1
-  chatStore.set({ open: false, settingsOpen: false, confirm: null, handoff: null })
+  chatStore.set({
+    open: false,
+    settingsOpen: false,
+    confirm: null,
+    handoff: null,
+    knowledge: { ...chatStore.state.knowledge, open: false, error: '' },
+  })
   writeStored({ open: false })
 }
 
@@ -2420,6 +2534,7 @@ async function newChat() {
     menu: null,
     greetingIndex: pickGreetingIndex(chatStore.state.greetingIndex),
     focusRequest: chatStore.state.focusRequest + 1,
+    knowledge: { ...chatStore.state.knowledge, selected: [] },
   })
   applyModelConfigFor(null)
   restoreDraft(null)
@@ -2443,6 +2558,9 @@ async function createConversation() {
     focusMessage: null,
   })
   applyModelConfigFor(data.conversation.id)
+  conversationKnowledge.set(data.conversation.id, Array.isArray(data.conversation.knowledgeBaseIds)
+    ? data.conversation.knowledgeBaseIds
+    : [])
   writeStored({ activeId: data.conversation.id })
   return data.conversation.id
 }
@@ -2470,6 +2588,7 @@ function requestDeleteConversation(id, title) {
         if (chatStore.state.streaming?.conversationId === id) stopStreaming()
         try {
           const data = await hostJson('/api/deepseek-chat/conversation', { action: 'delete', id })
+          conversationKnowledge.delete(id)
           applyOrganization({
             summaries: data.summaries ?? chatStore.state.conversations.filter(item => item.id !== id),
             folders: data.folders,
@@ -2487,6 +2606,7 @@ function requestDeleteConversation(id, title) {
               editDraft: '',
               focusMessage: null,
               greetingIndex: pickGreetingIndex(chatStore.state.greetingIndex),
+              knowledge: { ...chatStore.state.knowledge, selected: [] },
             })
             writeStored({ activeId: null })
           }
@@ -3730,6 +3850,9 @@ async function sendMessage() {
     markSendInFlight(false)
     return
   }
+  // Keep the local mirror in step with the selection this turn persists, so a
+  // switch away and back during the stream restores the same tags.
+  conversationKnowledge.set(conversationId, state.knowledge.selected)
   const artifactTurn = state.documents === true && chatStore.state.bootData?.artifacts?.enabled === true
   if (artifactTurn) {
     // Chat's ordinary upload lives in the remote Files API, which Agent tools
@@ -3788,6 +3911,7 @@ async function sendMessage() {
       effort: reply.effort,
       locale: streamLocale(),
       ...(artifactTurn ? { artifact: true } : {}),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -3871,6 +3995,7 @@ async function saveEditedMessage() {
       thinking: reply.thinking,
       search: reply.search,
       locale: streamLocale(),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -3912,6 +4037,7 @@ async function regenerateMessage(message) {
       thinking: reply.thinking,
       search: reply.search,
       locale: streamLocale(),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -3954,6 +4080,7 @@ async function continueMessage(message) {
       model: reply.model,
       effort: reply.effort,
       locale: streamLocale(),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -4904,6 +5031,182 @@ function markImportMemoryAnalyzed(ids) {
   chatStore.set({ conversations })
 }
 
+// ---------------------------------------------------------------------------
+// Local knowledge bases
+// ---------------------------------------------------------------------------
+
+function knowledgePatch(patch) {
+  return { knowledge: { ...chatStore.state.knowledge, ...patch } }
+}
+
+function knowledgeErrorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Merge one Host knowledge payload into the dialog state. */
+function applyKnowledgePayload(data, expectedConversationId = chatStore.state.activeId) {
+  const knowledge = chatStore.state.knowledge
+  const bases = Array.isArray(data?.bases) ? data.bases : knowledge.bases
+  const sameConversation = chatStore.state.activeId === expectedConversationId
+  // A blank conversation has no stored row yet, so its selection must survive a
+  // refresh/rename/remove round trip instead of being replaced by the Host's [].
+  const available = new Set((Array.isArray(bases) ? bases : []).map(base => base.id))
+  const selected = !sameConversation
+    ? knowledge.selected
+    : chatStore.state.activeId === null
+      ? knowledge.selected.filter(id => available.has(id))
+      : (Array.isArray(data?.selected) ? data.selected : knowledge.selected)
+  if (sameConversation && chatStore.state.activeId !== null) {
+    conversationKnowledge.set(chatStore.state.activeId, selected)
+  }
+  chatStore.set(knowledgePatch({
+    bases,
+    selected,
+    max: typeof data?.maxBases === 'number' ? data.maxBases : knowledge.max,
+    loading: false,
+    busy: false,
+    error: '',
+  }))
+}
+
+async function refreshKnowledge() {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.loading === true) return
+  chatStore.set(knowledgePatch({ loading: true, error: '' }))
+  const conversationId = chatStore.state.activeId
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'list',
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    chatStore.set(knowledgePatch({ loading: false, error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+function openKnowledge() {
+  chatStore.set(knowledgePatch({ open: true, error: '' }))
+  void refreshKnowledge()
+}
+
+function closeKnowledge() {
+  chatStore.set(knowledgePatch({ open: false, error: '' }))
+}
+
+/** Pick one folder with the Host-native chooser, then add it. */
+async function addKnowledgeBase() {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.busy === true) return
+  const picker = appCtx?.get?.('uiWorkspace')
+  if (picker === undefined || typeof picker.pickDirectory !== 'function') {
+    chatStore.set(knowledgePatch({ error: tr('knowledgePickerUnavailable') }))
+    return
+  }
+  let picked
+  try {
+    picked = await picker.pickDirectory()
+  } catch (error) {
+    chatStore.set(knowledgePatch({ error: tr('knowledgePickFailed', { message: knowledgeErrorMessage(error) }) }))
+    return
+  }
+  if (typeof picked !== 'string' || picked.trim() === '') return
+  if (chatStore.state.knowledge.bases.length >= chatStore.state.knowledge.max) {
+    chatStore.set(knowledgePatch({ error: tr('knowledgeLimit', { count: chatStore.state.knowledge.max }) }))
+    return
+  }
+  chatStore.set(knowledgePatch({ busy: true, error: '' }))
+  const conversationId = chatStore.state.activeId
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'add',
+      path: picked.trim(),
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+    // Adding the first base on a blank page should make it usable immediately;
+    // the selection is then persisted with the first message.
+    if (conversationId === null && chatStore.state.activeId === null && typeof data?.base?.id === 'string') {
+      const selected = chatStore.state.knowledge.selected
+      if (!selected.includes(data.base.id)) {
+        chatStore.set(knowledgePatch({ selected: [...selected, data.base.id] }))
+      }
+    }
+  } catch (error) {
+    chatStore.set(knowledgePatch({ busy: false, error: tr('knowledgeAddFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+async function removeKnowledgeBase(id) {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.busy === true) return
+  const conversationId = chatStore.state.activeId
+  chatStore.set(knowledgePatch({ busy: true, error: '' }))
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'remove',
+      id,
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    chatStore.set(knowledgePatch({ busy: false, error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+async function renameKnowledgeBase(id, name) {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.busy === true) return
+  const value = typeof name === 'string' ? name.trim() : ''
+  if (value === '') return
+  chatStore.set(knowledgePatch({ busy: true, error: '' }))
+  const conversationId = chatStore.state.activeId
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'rename',
+      id,
+      name: value,
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    chatStore.set(knowledgePatch({ busy: false, error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+/**
+ * Enable or disable one base for the current conversation.
+ *
+ * A blank conversation has no stored row yet, so its selection lives in the
+ * composer state and is sent with the first turn; an open conversation saves
+ * immediately, which is what keeps one chat's knowledge bases out of another's.
+ */
+async function toggleKnowledgeBase(id) {
+  const knowledge = chatStore.state.knowledge
+  if (typeof id !== 'string' || id === '') return
+  const active = knowledge.selected.includes(id)
+  const next = active ? knowledge.selected.filter(item => item !== id) : [...knowledge.selected, id]
+  chatStore.set(knowledgePatch({ selected: next, error: '' }))
+  const conversationId = chatStore.state.activeId
+  if (conversationId === null) return
+  conversationKnowledge.set(conversationId, next)
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'select',
+      conversationId,
+      ids: next,
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    if (chatStore.state.activeId !== conversationId) return
+    conversationKnowledge.set(conversationId, knowledge.selected)
+    chatStore.set(knowledgePatch({
+      selected: knowledge.selected,
+      error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }),
+    }))
+  }
+}
+
 const chatActions = {
   openChat,
   closeChat,
@@ -4950,6 +5253,14 @@ const chatActions = {
   toggleThinking,
   toggleSearch,
   toggleDocuments,
+  // local knowledge bases
+  openKnowledge,
+  closeKnowledge,
+  refreshKnowledge,
+  addKnowledgeBase,
+  removeKnowledgeBase,
+  renameKnowledgeBase,
+  toggleKnowledgeBase,
   openArtifactPreview,
   loadArtifactPreviewPage,
   stepArtifactPreview,
@@ -9253,6 +9564,12 @@ const IconImport = props => h(IconBase, props,
   h('path', { d: 'M12 3.5v9.5M8.2 9.4l3.8 3.8 3.8-3.8' }),
   h('path', { d: 'M4.5 14.5v2.8A2.7 2.7 0 0 0 7.2 20h9.6a2.7 2.7 0 0 0 2.7-2.7v-2.8' }),
 )
+/** Knowledge base: an open book, the same outline weight as the other tools. */
+const IconBook = props => h(IconBase, props,
+  h('path', { d: 'M4 5.8A1.8 1.8 0 0 1 5.8 4H11v15H5.8A1.8 1.8 0 0 1 4 17.2V5.8Z' }),
+  h('path', { d: 'M20 5.8A1.8 1.8 0 0 0 18.2 4H13v15h5.2a1.8 1.8 0 0 0 1.8-1.8V5.8Z' }),
+  h('path', { d: 'M6.8 8.2h1.8M6.8 11h1.8M15.4 8.2h1.8M15.4 11h1.8' }),
+)
 /** Outline microphone: the same quiet weight as the native composer icons. */
 const IconMicrophone = props => h(IconBase, props,
   h('rect', { x: 9, y: 3.2, width: 6, height: 10.2, rx: 3 }),
@@ -9297,6 +9614,7 @@ const ICONS = {
   folder: IconFolder,
   folderPlus: IconFolderPlus,
   folderMinus: IconFolderMinus,
+  book: IconBook,
   archive: IconArchive,
   continue: IconArrowDownToLine,
   import: IconImport,
@@ -9975,6 +10293,23 @@ const BUILTIN_CHAT_TOOLS = [
     run: () => chatActions.openFilePicker('tools-menu'),
   },
   {
+    id: 'knowledge-base',
+    kind: 'action',
+    surface: 'menu',
+    icon: 'book',
+    labelKey: 'knowledgeBase',
+    hintKey: 'knowledgeBaseHint',
+    order: 15,
+    // The Host owns the folders and the retrieval. An older Host without the
+    // knowledge block keeps the entry disabled instead of opening a dead dialog.
+    available: state => (
+      state.bootData?.knowledge?.enabled === true
+        ? { enabled: true }
+        : { enabled: false, reasonKey: 'toolUnavailable' }
+    ),
+    run: () => chatActions.openKnowledge(),
+  },
+  {
     id: 'web-search',
     kind: 'toggle',
     surface: 'composer',
@@ -10079,6 +10414,8 @@ function toolsMenuState(state) {
     modelConfig: state.modelConfig,
     auth: state.auth,
     limits: state.limits,
+    bootData: state.bootData,
+    knowledge: state.knowledge,
   }
 }
 
@@ -11715,6 +12052,68 @@ function ArtifactBlock({ artifact }) {
   )
 }
 
+/**
+ * Read-only provenance for one answer's local knowledge excerpts.
+ *
+ * The list is stored with the reply, so a reload still shows exactly which
+ * files the Host searched; it never becomes part of the model context again.
+ */
+function knowledgeLocatorLabel(source, t) {
+  if (!Array.isArray(source?.pages) || source.pages.length === 0) return ''
+  const pages = source.pages.join('、')
+  if (source.kind === 'slide') return t('knowledgeLocatorSlide', { pages })
+  if (source.kind === 'page') return t('knowledgeLocatorPage', { pages })
+  return ''
+}
+
+function KnowledgePanel({ knowledge }) {
+  const t = useT()
+  const [open, setOpen] = React.useState(false)
+  if (knowledge === null || typeof knowledge !== 'object') return null
+  const sources = Array.isArray(knowledge.sources) ? knowledge.sources : []
+  const bases = Array.isArray(knowledge.bases) ? knowledge.bases : []
+  if (sources.length === 0) {
+    return h('div', { className: cx('dsc-knowledge-note', 'is-empty', knowledge.failed === true && 'is-warning') },
+      h(Icon, { name: 'book', size: 14 }),
+      h('span', null, knowledge.failed === true ? t('knowledgeSourceFailed') : t('knowledgeSourceEmpty')),
+      bases.length > 0 ? h('span', { className: 'dsc-knowledge-note-bases' }, bases.join('、')) : null,
+    )
+  }
+  return h('div', { className: cx('dsc-knowledge-sources', open && 'is-open') },
+    h('button', {
+      type: 'button',
+      className: 'dsc-knowledge-sources-toggle',
+      'aria-expanded': open,
+      title: t('knowledgeSourcesToggle'),
+      onClick: () => setOpen(value => !value),
+    },
+      h(Icon, { name: 'book', size: 14 }),
+      h('span', null, t('knowledgeSourceSummary', { count: sources.length })),
+      h(Icon, { name: 'chevronDown', size: 12, className: cx('dsc-knowledge-chevron', open && 'is-open') }),
+    ),
+    open
+      ? h('div', { className: 'dsc-knowledge-sources-body' },
+          h('ul', { className: 'dsc-knowledge-source-list' }, sources.map(source => {
+            const locator = knowledgeLocatorLabel(source, t)
+            return h('li', {
+              key: `${source.index}-${source.relativePath}`,
+              className: 'dsc-knowledge-source',
+            },
+              h('span', { className: 'dsc-knowledge-source-index' }, String(source.index ?? '')),
+              h('div', { className: 'dsc-knowledge-source-info' },
+                h('span', { className: 'dsc-knowledge-source-name' }, source.name),
+                h('span', { className: 'dsc-knowledge-source-path' },
+                  [source.baseName, source.relativePath].filter(Boolean).join(' · ')),
+                locator ? h('span', { className: 'dsc-knowledge-source-locator' }, locator) : null,
+              ),
+            )
+          })),
+          h('p', { className: 'dsc-knowledge-source-note' }, t('knowledgeSourceNote')),
+        )
+      : null,
+  )
+}
+
 function AssistantMessage({ message, streaming, isLast, canRegenerate, highlighted }) {
   const t = useT()
   const [copied, setCopied] = React.useState(false)
@@ -11795,6 +12194,9 @@ function AssistantMessage({ message, streaming, isLast, canRegenerate, highlight
             h(Icon, { name: 'warning', size: 15 }),
             h('span', null, noticeBlocks.map(block => block.text).join('\n')),
           )
+        : null,
+      !refused && message.knowledge !== undefined && message.knowledge !== null
+        ? h(KnowledgePanel, { knowledge: message.knowledge })
         : null,
       sources.length > 0 && !refused
         ? h(SourcePanel, {
@@ -12116,6 +12518,13 @@ function Composer() {
   const auth = useChat(state => state.auth)
   const sendKey = useChat(state => state.sendKey)
   const documents = useChat(state => state.documents)
+  const knowledgeBases = useChat(state => state.knowledge.bases)
+  const knowledgeSelected = useChat(state => state.knowledge.selected)
+  const activeKnowledge = React.useMemo(
+    () => (Array.isArray(knowledgeBases) ? knowledgeBases : [])
+      .filter(base => Array.isArray(knowledgeSelected) && knowledgeSelected.includes(base.id)),
+    [knowledgeBases, knowledgeSelected],
+  )
   // Menu entries read the live store when they render; this selection only
   // decides when a capability change (settings, model, catalog) is worth a
   // composer render. Draft and stream frames are not part of it.
@@ -12196,6 +12605,30 @@ function Composer() {
       },
     },
       h('div', { className: 'dsc-composer-main' },
+        activeKnowledge.length > 0
+          ? h('div', { className: 'dsc-kb-rail' }, activeKnowledge.map(base => h('span', {
+              key: base.id,
+              className: cx('dsc-kb-chip', base.missing && 'is-missing'),
+            },
+              h('button', {
+                type: 'button',
+                className: 'dsc-kb-chip-label',
+                title: t('knowledgeTagOpen'),
+                onClick: () => chatActions.openKnowledge(),
+              },
+                h(Icon, { name: 'book', size: 12 }),
+                h('span', { className: 'dsc-kb-chip-name' }, base.name),
+                base.missing ? h('span', { className: 'dsc-kb-chip-warn' }, t('knowledgeMissing')) : null,
+              ),
+              h('button', {
+                type: 'button',
+                className: 'dsc-kb-chip-remove',
+                title: t('knowledgeRemove'),
+                'aria-label': t('knowledgeRemove'),
+                onClick: () => { void chatActions.toggleKnowledgeBase(base.id) },
+              }, h(Icon, { name: 'close', size: 11 })),
+            )))
+          : null,
         attachments.length > 0
           ? h('div', { className: 'dsc-attach-rail' }, attachments.map(file => (
               h(AttachmentCard, {
@@ -13376,6 +13809,7 @@ function ChatRoot() {
   const archiveOpen = useChat(state => state.archiveOpen)
   const importOpen = useChat(state => state.importOpen)
   const importMemoryOpen = useChat(state => state.importMemoryOpen)
+  const knowledgeOpen = useChat(state => state.knowledge.open)
   const preview = useChat(state => state.preview)
   const [resizing, setResizing] = React.useState(false)
   const rootRef = React.useRef(null)
@@ -13425,6 +13859,10 @@ function ChatRoot() {
         }
         if (chatStore.state.menu !== null) {
           chatActions.closeMenu()
+          return
+        }
+        if (chatStore.state.knowledge.open === true) {
+          chatActions.closeKnowledge()
           return
         }
         if (chatStore.state.folderPrompt !== null) {
@@ -13532,6 +13970,7 @@ function ChatRoot() {
     folderAdd !== null ? h(FolderAddDialog, null) : null,
     archiveOpen ? h(ArchiveDialog, null) : null,
     importOpen ? h(ImportDialog, null) : null,
+    knowledgeOpen ? h(KnowledgeDialog, null) : null,
     importMemoryOpen
       ? h(ImportMemoryDialog, { onClose: () => chatActions.closeImportMemory() })
       : null,
@@ -14874,6 +15313,185 @@ function ImportDialog() {
       head,
       step === 'pick' || step === 'parsing' ? pickBody : step === 'preview' ? previewBody : importing ? importingBody : resultBody,
       footer,
+    ),
+  )
+}
+
+/**
+ * Local knowledge base manager.
+ *
+ * The Host owns the folders; this dialog only lists them, adds one through the
+ * native directory picker, and switches per-conversation membership. Removing a
+ * base never touches the folder on disk, and the privacy note says exactly what
+ * leaves the machine.
+ */
+function KnowledgeDialog() {
+  const t = useT()
+  const knowledge = useChat(state => state.knowledge)
+  const [renamingId, setRenamingId] = React.useState(null)
+  const [renameDraft, setRenameDraft] = React.useState('')
+  const close = () => chatActions.closeKnowledge()
+  const bases = Array.isArray(knowledge.bases) ? knowledge.bases : []
+  const selected = Array.isArray(knowledge.selected) ? knowledge.selected : []
+  const busy = knowledge.busy === true
+  const beginRename = (base) => {
+    setRenamingId(base.id)
+    setRenameDraft(base.name)
+  }
+  const cancelRename = () => {
+    setRenamingId(null)
+    setRenameDraft('')
+  }
+  const commitRename = () => {
+    const id = renamingId
+    const name = renameDraft
+    cancelRename()
+    if (id !== null) void chatActions.renameKnowledgeBase(id, name)
+  }
+  const requestRemove = (base) => {
+    chatStore.set({
+      confirm: {
+        title: t('knowledgeRemoveTitle'),
+        message: t('knowledgeRemoveMessage', { name: base.name }),
+        confirmLabel: t('knowledgeRemove'),
+        danger: true,
+        onConfirm: () => chatActions.removeKnowledgeBase(base.id),
+      },
+    })
+  }
+  const atLimit = bases.length >= (knowledge.max ?? 8)
+  return h(ModalBackdrop, { onDismiss: close, className: 'dsc-knowledge-backdrop' },
+    h('div', {
+      className: 'dsc-modal dsc-knowledge-modal',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': t('knowledgeTitle'),
+    },
+      h('header', { className: 'dsc-modal-head' },
+        h('div', { className: 'dsc-knowledge-head' },
+          h('h2', null, t('knowledgeTitle')),
+          h('p', { className: 'dsc-modal-sub' }, t('knowledgeSubtitle')),
+        ),
+        h('button', {
+          type: 'button',
+          className: 'dsc-icon-button',
+          title: t('close'),
+          'aria-label': t('close'),
+          autoFocus: true,
+          onClick: close,
+        }, h(Icon, { name: 'close', size: 16 })),
+      ),
+      h('div', { className: 'dsc-modal-body dsc-knowledge-body' },
+        knowledge.loading === true && bases.length === 0
+          ? h('div', { className: 'dsc-knowledge-empty' }, h(Spinner, { size: 20 }), h('p', null, t('loading')))
+          : bases.length === 0
+            ? h('div', { className: 'dsc-knowledge-empty' },
+                h('span', { className: 'dsc-knowledge-empty-icon' }, h(Icon, { name: 'book', size: 22 })),
+                h('p', null, t('knowledgeEmpty')),
+              )
+            : h('ul', { className: 'dsc-knowledge-list' }, bases.map((base) => {
+              const enabled = selected.includes(base.id)
+              return h('li', {
+                key: base.id,
+                className: cx(
+                  'dsc-knowledge-row',
+                  enabled && 'is-enabled',
+                  base.missing && 'is-missing',
+                ),
+              },
+                h('button', {
+                  type: 'button',
+                  role: 'switch',
+                  className: cx('dsc-knowledge-switch', enabled && 'is-on'),
+                  'aria-checked': enabled,
+                  'aria-label': `${base.name}: ${enabled ? t('knowledgeSelected') : t('knowledgeEnable')}`,
+                  title: enabled ? t('knowledgeSelected') : t('knowledgeEnable'),
+                  disabled: busy || (base.missing === true && !enabled),
+                  onClick: () => chatActions.toggleKnowledgeBase(base.id),
+                }, h(Icon, { name: enabled ? 'check' : 'folder', size: 15 })),
+                h('div', { className: 'dsc-knowledge-entry' },
+                  renamingId === base.id
+                    ? h('div', { className: 'dsc-knowledge-rename' },
+                        h('input', {
+                          className: 'dsc-input',
+                          value: renameDraft,
+                          maxLength: 60,
+                          autoFocus: true,
+                          'aria-label': t('knowledgeRename'),
+                          onChange: event => setRenameDraft(event.target.value),
+                          onKeyDown: (event) => {
+                            if (event.key === 'Enter' && event.nativeEvent.isComposing !== true) {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              commitRename()
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              cancelRename()
+                            }
+                          },
+                        }),
+                        h('button', {
+                          type: 'button',
+                          className: 'dsc-inline-button',
+                          onClick: commitRename,
+                        }, t('knowledgeRenameSave')),
+                        h('button', {
+                          type: 'button',
+                          className: 'dsc-inline-button',
+                          onClick: cancelRename,
+                        }, t('knowledgeRenameCancel')),
+                      )
+                    : h('div', { className: 'dsc-knowledge-titleline' },
+                        h('span', { className: 'dsc-knowledge-name', title: base.name }, base.name),
+                        enabled ? h('span', { className: 'dsc-knowledge-badge' }, t('knowledgeSelected')) : null,
+                      ),
+                  h('span', { className: 'dsc-knowledge-path', title: base.path }, base.path),
+                  h('span', {
+                    className: cx('dsc-knowledge-meta', base.missing === true && 'is-warning'),
+                  }, base.missing === true
+                    ? t('knowledgeMissing')
+                    : t('knowledgeFileCount', { count: base.fileCount ?? 0 })),
+                ),
+                h('div', { className: 'dsc-knowledge-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-icon-button is-small',
+                    title: t('knowledgeRename'),
+                    'aria-label': t('knowledgeRename'),
+                    disabled: busy,
+                    onClick: () => beginRename(base),
+                  }, h(Icon, { name: 'pencil', size: 14 })),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-icon-button is-small is-danger',
+                    title: t('knowledgeRemove'),
+                    'aria-label': t('knowledgeRemove'),
+                    disabled: busy,
+                    onClick: () => requestRemove(base),
+                  }, h(Icon, { name: 'trash', size: 14 })),
+                ),
+              )
+            })),
+        knowledge.error !== ''
+          ? h('p', { className: 'dsc-knowledge-error' },
+              h(Icon, { name: 'warning', size: 14 }),
+              h('span', null, knowledge.error),
+            )
+          : null,
+      ),
+      h('footer', { className: 'dsc-modal-foot dsc-knowledge-foot' },
+        h('p', { className: 'dsc-knowledge-privacy' }, t('knowledgePrivacy')),
+        h('button', {
+          type: 'button',
+          className: 'dsc-primary-button',
+          disabled: busy || atLimit,
+          onClick: () => { void chatActions.addKnowledgeBase() },
+        },
+          h(Icon, { name: 'folderPlus', size: 15 }),
+          busy ? t('knowledgeAdding') : t('knowledgeAdd'),
+        ),
+      ),
     ),
   )
 }
@@ -17677,6 +18295,50 @@ html[data-windows-titlebar] .dsc-main {
 .dsc-attach-action:hover { background: var(--dsc-hover); color: var(--dsc-text); }
 .dsc-attach-rail { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 2px; }
 
+/* ---------- composer knowledge tags ----------
+   One compact pill per enabled knowledge base, above the editor. Clicking the
+   name opens the manager; the x removes only this conversation's selection. */
+.dsc-kb-rail { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 2px; }
+.dsc-kb-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  max-width: 260px;
+  overflow: hidden;
+  border: 1px solid var(--dsc-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsc-link) 7%, var(--dsc-layer2));
+}
+.dsc-kb-chip.is-missing { border-color: color-mix(in srgb, var(--dsc-warn) 42%, var(--dsc-border)); }
+.dsc-kb-chip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--dsc-text);
+  font-size: 11.2px;
+  font-weight: 550;
+}
+.dsc-kb-chip-label .dsc-icon { color: var(--dsc-link); flex: none; }
+.dsc-kb-chip-label:hover { color: var(--dsc-link); }
+.dsc-kb-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-kb-chip-warn { color: var(--dsc-warn); font-size: 10px; white-space: nowrap; }
+.dsc-kb-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--dsc-muted);
+}
+.dsc-kb-chip-remove:hover { background: var(--dsc-hover); color: var(--dsc-text); }
+
 /* ---------- reasoning / process ----------
    Reasoning is a quiet, secondary layer: muted text, a thin rail, and a
    collapsed body. The answer below it stays the loudest thing in the message. */
@@ -17991,6 +18653,96 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   vertical-align: 0.32em;
 }
 .dsc-cite:hover { background: var(--dsc-brand-soft-strong); }
+
+/* ---------- knowledge provenance ----------
+   A quieter sibling of the web-source footer: the answer's local material and
+   the exact files it came from, never fed back into the model. */
+.dsc-knowledge-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 11.4px;
+  line-height: 1.5;
+  color: var(--dsc-muted);
+}
+.dsc-knowledge-note .dsc-icon { flex: none; color: var(--dsc-link); }
+.dsc-knowledge-note.is-warning, .dsc-knowledge-note.is-warning .dsc-icon { color: var(--dsc-warn); }
+.dsc-knowledge-note-bases { opacity: 0.82; }
+.dsc-knowledge-sources { margin-top: 12px; }
+.dsc-knowledge-sources-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsc-muted);
+  font-size: 11.9px;
+  font-weight: 600;
+}
+.dsc-knowledge-sources-toggle:hover { background: var(--dsc-hover); color: var(--dsc-text); }
+.dsc-knowledge-sources-toggle .dsc-icon:first-child { color: var(--dsc-link); }
+.dsc-knowledge-chevron { transition: transform var(--dsc-fast) ease; }
+.dsc-knowledge-chevron.is-open { transform: rotate(180deg); }
+.dsc-knowledge-sources-body { margin-top: 6px; }
+.dsc-knowledge-source-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--dsc-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-layer) 70%, var(--dsc-bg));
+}
+.dsc-knowledge-source {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+}
+.dsc-knowledge-source:hover { background: var(--dsc-hover); }
+.dsc-knowledge-source-index {
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: var(--dsc-brand-soft);
+  color: var(--dsc-link);
+  font-size: 10.2px;
+  font-weight: 700;
+}
+.dsc-knowledge-source-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dsc-knowledge-source-name {
+  font-size: 12.3px;
+  font-weight: 550;
+  line-height: 1.42;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-knowledge-source-path,
+.dsc-knowledge-source-locator {
+  font-size: 10.6px;
+  color: var(--dsc-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-knowledge-source-locator { color: var(--dsc-link); }
+.dsc-knowledge-source-note { margin: 7px 2px 0; font-size: 10.8px; color: var(--dsc-muted); }
 
 /* ---------- math ----------
    A compact TeX renderer (32-math.js) emits typed spans; the Harness page
@@ -18865,6 +19617,121 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 .dsc-form-modal .dsc-field { gap: 8px; }
 .dsc-form-modal .dsc-input { height: 38px; font-size: 13.2px; }
 .dsc-modal-foot-note:empty { min-height: 1px; }
+
+/* ---------- knowledge base dialog ----------
+   A short, list-first manager: one row per folder, a switch for this chat, and
+   rename/remove on the row itself. No separate settings page. */
+.dsc-knowledge-modal { width: min(560px, calc(100vw - 32px)); }
+.dsc-knowledge-backdrop { padding: 10px; }
+.dsc-knowledge-head { min-width: 0; }
+.dsc-knowledge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(58vh, 480px);
+  padding: 14px 20px 16px;
+}
+.dsc-knowledge-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 18px;
+  text-align: center;
+  color: var(--dsc-muted);
+  font-size: 12.2px;
+  line-height: 1.6;
+}
+.dsc-knowledge-empty p { margin: 0; max-width: 38ch; }
+.dsc-knowledge-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--dsc-brand-soft);
+  color: var(--dsc-link);
+}
+.dsc-knowledge-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dsc-knowledge-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--dsc-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-layer) 82%, var(--dsc-bg));
+}
+.dsc-knowledge-row.is-enabled {
+  border-color: color-mix(in srgb, var(--dsc-link) 34%, var(--dsc-border));
+  background: var(--dsc-brand-soft);
+}
+.dsc-knowledge-row.is-missing { border-color: color-mix(in srgb, var(--dsc-warn) 38%, var(--dsc-border)); }
+.dsc-knowledge-switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 1px solid var(--dsc-border);
+  border-radius: 8px;
+  background: var(--dsc-field);
+  color: var(--dsc-muted);
+}
+.dsc-knowledge-switch:hover:not(:disabled) { background: var(--dsc-hover); color: var(--dsc-text); }
+.dsc-knowledge-switch.is-on { background: var(--dsc-link); border-color: transparent; color: var(--dsc-on-brand); }
+.dsc-knowledge-switch:disabled { opacity: 0.45; }
+.dsc-knowledge-entry { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.dsc-knowledge-titleline { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.dsc-knowledge-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-knowledge-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dsc-brand-soft-strong);
+  color: var(--dsc-link);
+  font-size: 10px;
+  font-weight: 650;
+}
+.dsc-knowledge-path {
+  font-size: 10.8px;
+  line-height: 1.45;
+  color: var(--dsc-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.dsc-knowledge-meta { font-size: 10.6px; color: var(--dsc-muted); }
+.dsc-knowledge-meta.is-warning { color: var(--dsc-warn); }
+.dsc-knowledge-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.dsc-knowledge-rename { display: flex; align-items: center; gap: 6px; }
+.dsc-knowledge-rename .dsc-input { height: 30px; font-size: 12.2px; min-width: 0; }
+.dsc-knowledge-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--dsc-error) 8%, transparent);
+  color: var(--dsc-error);
+  font-size: 11.4px;
+  line-height: 1.5;
+}
+.dsc-knowledge-foot { flex-wrap: wrap; align-items: flex-end; }
+.dsc-knowledge-privacy { flex: 1; min-width: 220px; margin: 0; font-size: 10.9px; line-height: 1.55; color: var(--dsc-muted); }
+.dsc-knowledge-foot .dsc-primary-button { display: inline-flex; align-items: center; gap: 6px; }
 .dsc-modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--dsc-border); }
 .dsc-modal-head h2 { margin: 0; font-size: 16.5px; font-weight: 620; letter-spacing: -0.01em; }
 .dsc-modal-sub { margin: 4px 0 0; font-size: 11.9px; color: var(--dsc-muted); line-height: 1.55; }
@@ -19779,6 +20646,8 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     FolderAddDialog,
     ArchiveDialog,
     ImportDialog,
+    KnowledgeDialog,
+    KnowledgePanel,
     ImportMemoryDialog,
     filterImportRows,
     importDateLabel,
