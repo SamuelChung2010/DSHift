@@ -187,6 +187,17 @@ test('extracts DOCX headings and paragraphs and PPTX slides in numeric order', a
   assert.match(pptxText.units[1].text, /Slide two/)
 })
 
+test('marks an image-only PDF as unreadable instead of silently empty', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-kb-no-text-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  await fs.writeFile(path.join(root, 'scan.pdf'), buildPdf({ pages: [''] }))
+  const scan = await scanKnowledgeFiles(root)
+  const result = await extractKnowledgeFile(root, scan.files[0])
+  assert.equal(result.text, '')
+  assert.equal(result.units.length, 0)
+  assert.equal(result.unreadable, 'NO_TEXT')
+})
+
 test('reports a damaged DOCX as unreadable instead of throwing', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-kb-damaged-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
