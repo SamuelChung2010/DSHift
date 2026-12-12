@@ -168,6 +168,18 @@ const chatStore = {
     // Composer switches. Document mode is intentionally session-local and off by
     // default, so a normal chat never pays for it.
     documents: false,
+    // Local read-only knowledge bases. `bases` is the machine-wide list from the
+    // Host; `selected` is this conversation's own selection. Both are replaced
+    // wholesale on refresh so one selector compares a small object.
+    knowledge: {
+      open: false,
+      bases: [],
+      selected: [],
+      max: 8,
+      loading: false,
+      busy: false,
+      error: '',
+    },
     // The open document preview, if any.
     preview: null,
     toasts: [],
@@ -717,6 +729,15 @@ function upsertSummary(summary) {
  */
 const conversationTurns = new Map()
 
+/**
+ * Knowledge selection per conversation, mirrored locally.
+ *
+ * The Host is authoritative, but switching back to a conversation whose turn is
+ * still running skips the conversation fetch; this map keeps the composer tags
+ * and the next request's selection on the right conversation in that case.
+ */
+const conversationKnowledge = new Map()
+
 function replaceTurnAssistant(turn, reply) {
   turn.messages = turn.messages.map(message => (message.id === reply.id ? reply : message))
   if (chatStore.state.activeId === turn.conversationId) chatStore.set({ messages: turn.messages })
@@ -853,6 +874,11 @@ async function ensureBoot(force = false) {
     void refreshUserProfile()
     try {
       const data = await hostJson('/api/deepseek-chat/bootstrap')
+      for (const summary of data.conversations ?? []) {
+        if (typeof summary?.id === 'string' && Array.isArray(summary.knowledgeBaseIds)) {
+          conversationKnowledge.set(summary.id, summary.knowledgeBaseIds)
+        }
+      }
       chatStore.set({
         boot: 'ready',
         bootData: data,
@@ -870,6 +896,11 @@ async function ensureBoot(force = false) {
           maxBytes: 8 * 1024 * 1024,
         },
         limits: normalizeLimits(data.limits),
+        knowledge: {
+          ...chatStore.state.knowledge,
+          bases: Array.isArray(data.knowledge?.bases) ? data.knowledge.bases : chatStore.state.knowledge.bases,
+          max: typeof data.knowledge?.maxBases === 'number' ? data.knowledge.maxBases : chatStore.state.knowledge.max,
+        },
       })
       // A signed-out account has no display name: stop showing the last one.
       if (data.auth?.accountSignedIn === false && chatStore.state.userName !== '') {
@@ -916,6 +947,10 @@ async function loadConversation(id, { quiet = false, focusMessageId = '' } = {})
     editDraft: '',
     streaming: turn ?? null,
     stopping: turn?.stopping === true,
+    knowledge: {
+      ...chatStore.state.knowledge,
+      selected: conversationKnowledge.get(id) ?? [],
+    },
   }
   if (turn !== undefined) {
     patch.messages = turn.messages
@@ -937,8 +972,17 @@ async function loadConversation(id, { quiet = false, focusMessageId = '' } = {})
       conversationLoading: false,
       conversationError: '',
       focusMessage: body.focusMessageId ? { id: body.focusMessageId, at: Date.now() } : null,
+      knowledge: {
+        ...chatStore.state.knowledge,
+        selected: Array.isArray(data.conversation?.knowledgeBaseIds)
+          ? data.conversation.knowledgeBaseIds
+          : chatStore.state.knowledge.selected,
+      },
     }
     if (Array.isArray(data.folders)) next.folders = data.folders
+    if (Array.isArray(data.conversation?.knowledgeBaseIds)) {
+      conversationKnowledge.set(id, data.conversation.knowledgeBaseIds)
+    }
     chatStore.set(next)
   } catch (error) {
     if (sequence !== conversationLoadSequence) return
@@ -965,7 +1009,13 @@ function openChat() {
 
 function closeChat() {
   handoffSequence += 1
-  chatStore.set({ open: false, settingsOpen: false, confirm: null, handoff: null })
+  chatStore.set({
+    open: false,
+    settingsOpen: false,
+    confirm: null,
+    handoff: null,
+    knowledge: { ...chatStore.state.knowledge, open: false, error: '' },
+  })
   writeStored({ open: false })
 }
 
@@ -1165,6 +1215,7 @@ async function newChat() {
     menu: null,
     greetingIndex: pickGreetingIndex(chatStore.state.greetingIndex),
     focusRequest: chatStore.state.focusRequest + 1,
+    knowledge: { ...chatStore.state.knowledge, selected: [] },
   })
   applyModelConfigFor(null)
   restoreDraft(null)
@@ -1188,6 +1239,9 @@ async function createConversation() {
     focusMessage: null,
   })
   applyModelConfigFor(data.conversation.id)
+  conversationKnowledge.set(data.conversation.id, Array.isArray(data.conversation.knowledgeBaseIds)
+    ? data.conversation.knowledgeBaseIds
+    : [])
   writeStored({ activeId: data.conversation.id })
   return data.conversation.id
 }
@@ -1215,6 +1269,7 @@ function requestDeleteConversation(id, title) {
         if (chatStore.state.streaming?.conversationId === id) stopStreaming()
         try {
           const data = await hostJson('/api/deepseek-chat/conversation', { action: 'delete', id })
+          conversationKnowledge.delete(id)
           applyOrganization({
             summaries: data.summaries ?? chatStore.state.conversations.filter(item => item.id !== id),
             folders: data.folders,
@@ -1232,6 +1287,7 @@ function requestDeleteConversation(id, title) {
               editDraft: '',
               focusMessage: null,
               greetingIndex: pickGreetingIndex(chatStore.state.greetingIndex),
+              knowledge: { ...chatStore.state.knowledge, selected: [] },
             })
             writeStored({ activeId: null })
           }
@@ -2475,6 +2531,9 @@ async function sendMessage() {
     markSendInFlight(false)
     return
   }
+  // Keep the local mirror in step with the selection this turn persists, so a
+  // switch away and back during the stream restores the same tags.
+  conversationKnowledge.set(conversationId, state.knowledge.selected)
   const artifactTurn = state.documents === true && chatStore.state.bootData?.artifacts?.enabled === true
   if (artifactTurn) {
     // Chat's ordinary upload lives in the remote Files API, which Agent tools
@@ -2533,6 +2592,7 @@ async function sendMessage() {
       effort: reply.effort,
       locale: streamLocale(),
       ...(artifactTurn ? { artifact: true } : {}),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -2616,6 +2676,7 @@ async function saveEditedMessage() {
       thinking: reply.thinking,
       search: reply.search,
       locale: streamLocale(),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -2657,6 +2718,7 @@ async function regenerateMessage(message) {
       thinking: reply.thinking,
       search: reply.search,
       locale: streamLocale(),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -2699,6 +2761,7 @@ async function continueMessage(message) {
       model: reply.model,
       effort: reply.effort,
       locale: streamLocale(),
+      knowledgeBaseIds: state.knowledge.selected,
     },
     assistant: reply,
     initialMessages: messages,
@@ -3649,6 +3712,182 @@ function markImportMemoryAnalyzed(ids) {
   chatStore.set({ conversations })
 }
 
+// ---------------------------------------------------------------------------
+// Local knowledge bases
+// ---------------------------------------------------------------------------
+
+function knowledgePatch(patch) {
+  return { knowledge: { ...chatStore.state.knowledge, ...patch } }
+}
+
+function knowledgeErrorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Merge one Host knowledge payload into the dialog state. */
+function applyKnowledgePayload(data, expectedConversationId = chatStore.state.activeId) {
+  const knowledge = chatStore.state.knowledge
+  const bases = Array.isArray(data?.bases) ? data.bases : knowledge.bases
+  const sameConversation = chatStore.state.activeId === expectedConversationId
+  // A blank conversation has no stored row yet, so its selection must survive a
+  // refresh/rename/remove round trip instead of being replaced by the Host's [].
+  const available = new Set((Array.isArray(bases) ? bases : []).map(base => base.id))
+  const selected = !sameConversation
+    ? knowledge.selected
+    : chatStore.state.activeId === null
+      ? knowledge.selected.filter(id => available.has(id))
+      : (Array.isArray(data?.selected) ? data.selected : knowledge.selected)
+  if (sameConversation && chatStore.state.activeId !== null) {
+    conversationKnowledge.set(chatStore.state.activeId, selected)
+  }
+  chatStore.set(knowledgePatch({
+    bases,
+    selected,
+    max: typeof data?.maxBases === 'number' ? data.maxBases : knowledge.max,
+    loading: false,
+    busy: false,
+    error: '',
+  }))
+}
+
+async function refreshKnowledge() {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.loading === true) return
+  chatStore.set(knowledgePatch({ loading: true, error: '' }))
+  const conversationId = chatStore.state.activeId
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'list',
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    chatStore.set(knowledgePatch({ loading: false, error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+function openKnowledge() {
+  chatStore.set(knowledgePatch({ open: true, error: '' }))
+  void refreshKnowledge()
+}
+
+function closeKnowledge() {
+  chatStore.set(knowledgePatch({ open: false, error: '' }))
+}
+
+/** Pick one folder with the Host-native chooser, then add it. */
+async function addKnowledgeBase() {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.busy === true) return
+  const picker = appCtx?.get?.('uiWorkspace')
+  if (picker === undefined || typeof picker.pickDirectory !== 'function') {
+    chatStore.set(knowledgePatch({ error: tr('knowledgePickerUnavailable') }))
+    return
+  }
+  let picked
+  try {
+    picked = await picker.pickDirectory()
+  } catch (error) {
+    chatStore.set(knowledgePatch({ error: tr('knowledgePickFailed', { message: knowledgeErrorMessage(error) }) }))
+    return
+  }
+  if (typeof picked !== 'string' || picked.trim() === '') return
+  if (chatStore.state.knowledge.bases.length >= chatStore.state.knowledge.max) {
+    chatStore.set(knowledgePatch({ error: tr('knowledgeLimit', { count: chatStore.state.knowledge.max }) }))
+    return
+  }
+  chatStore.set(knowledgePatch({ busy: true, error: '' }))
+  const conversationId = chatStore.state.activeId
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'add',
+      path: picked.trim(),
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+    // Adding the first base on a blank page should make it usable immediately;
+    // the selection is then persisted with the first message.
+    if (conversationId === null && chatStore.state.activeId === null && typeof data?.base?.id === 'string') {
+      const selected = chatStore.state.knowledge.selected
+      if (!selected.includes(data.base.id)) {
+        chatStore.set(knowledgePatch({ selected: [...selected, data.base.id] }))
+      }
+    }
+  } catch (error) {
+    chatStore.set(knowledgePatch({ busy: false, error: tr('knowledgeAddFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+async function removeKnowledgeBase(id) {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.busy === true) return
+  const conversationId = chatStore.state.activeId
+  chatStore.set(knowledgePatch({ busy: true, error: '' }))
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'remove',
+      id,
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    chatStore.set(knowledgePatch({ busy: false, error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+async function renameKnowledgeBase(id, name) {
+  const knowledge = chatStore.state.knowledge
+  if (knowledge.busy === true) return
+  const value = typeof name === 'string' ? name.trim() : ''
+  if (value === '') return
+  chatStore.set(knowledgePatch({ busy: true, error: '' }))
+  const conversationId = chatStore.state.activeId
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'rename',
+      id,
+      name: value,
+      ...(conversationId === null ? {} : { conversationId }),
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    chatStore.set(knowledgePatch({ busy: false, error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }) }))
+  }
+}
+
+/**
+ * Enable or disable one base for the current conversation.
+ *
+ * A blank conversation has no stored row yet, so its selection lives in the
+ * composer state and is sent with the first turn; an open conversation saves
+ * immediately, which is what keeps one chat's knowledge bases out of another's.
+ */
+async function toggleKnowledgeBase(id) {
+  const knowledge = chatStore.state.knowledge
+  if (typeof id !== 'string' || id === '') return
+  const active = knowledge.selected.includes(id)
+  const next = active ? knowledge.selected.filter(item => item !== id) : [...knowledge.selected, id]
+  chatStore.set(knowledgePatch({ selected: next, error: '' }))
+  const conversationId = chatStore.state.activeId
+  if (conversationId === null) return
+  conversationKnowledge.set(conversationId, next)
+  try {
+    const data = await hostJson('/api/deepseek-chat/knowledge', {
+      action: 'select',
+      conversationId,
+      ids: next,
+    })
+    applyKnowledgePayload(data, conversationId)
+  } catch (error) {
+    if (chatStore.state.activeId !== conversationId) return
+    conversationKnowledge.set(conversationId, knowledge.selected)
+    chatStore.set(knowledgePatch({
+      selected: knowledge.selected,
+      error: tr('knowledgeLoadFailed', { message: knowledgeErrorMessage(error) }),
+    }))
+  }
+}
+
 const chatActions = {
   openChat,
   closeChat,
@@ -3695,6 +3934,14 @@ const chatActions = {
   toggleThinking,
   toggleSearch,
   toggleDocuments,
+  // local knowledge bases
+  openKnowledge,
+  closeKnowledge,
+  refreshKnowledge,
+  addKnowledgeBase,
+  removeKnowledgeBase,
+  renameKnowledgeBase,
+  toggleKnowledgeBase,
   openArtifactPreview,
   loadArtifactPreviewPage,
   stepArtifactPreview,

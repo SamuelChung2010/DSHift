@@ -64,6 +64,7 @@ node tools/check-memory-client.js  # 跨平台记忆导出提示词与本地解�
 | `tests/import-convert.test.js` | 片段映射、分支选择、来源字段、存储合并与请求构造 |
 | `tests/model-config.test.js` / `tests/service-stream.test.js` / `tests/api.test.js` / `tests/profile.test.js` / `tests/host-entry.test.js` | 模型、流式、API、账号显示名与 Host 入口 |
 | `tests/memory-*.test.js` | 记忆持久化、检索/预算、提取门控、概述并发、Ask or Update、导入提取、跨平台解析 |
+| `tests/knowledge*.test.js` | 知识库持久化与会话隔离、只读/路径穿越/链接逃逸、PDF/DOCX/PPTX 文本与页码、检索提示块、空结果与端到端路由 |
 | `tests/client-store.test.js` | selector 缓存、store 去重、监听器、浅比较、IME 与发送键 |
 
 导入测试的样本由 `tests/support/export-fixture.js` 现场生成，不包含任何真实聊天记录。

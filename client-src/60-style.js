@@ -1179,6 +1179,50 @@ html[data-windows-titlebar] .dsc-main {
 .dsc-attach-action:hover { background: var(--dsc-hover); color: var(--dsc-text); }
 .dsc-attach-rail { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 2px; }
 
+/* ---------- composer knowledge tags ----------
+   One compact pill per enabled knowledge base, above the editor. Clicking the
+   name opens the manager; the x removes only this conversation's selection. */
+.dsc-kb-rail { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 2px; }
+.dsc-kb-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  max-width: 260px;
+  overflow: hidden;
+  border: 1px solid var(--dsc-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsc-link) 7%, var(--dsc-layer2));
+}
+.dsc-kb-chip.is-missing { border-color: color-mix(in srgb, var(--dsc-warn) 42%, var(--dsc-border)); }
+.dsc-kb-chip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--dsc-text);
+  font-size: 11.2px;
+  font-weight: 550;
+}
+.dsc-kb-chip-label .dsc-icon { color: var(--dsc-link); flex: none; }
+.dsc-kb-chip-label:hover { color: var(--dsc-link); }
+.dsc-kb-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-kb-chip-warn { color: var(--dsc-warn); font-size: 10px; white-space: nowrap; }
+.dsc-kb-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--dsc-muted);
+}
+.dsc-kb-chip-remove:hover { background: var(--dsc-hover); color: var(--dsc-text); }
+
 /* ---------- reasoning / process ----------
    Reasoning is a quiet, secondary layer: muted text, a thin rail, and a
    collapsed body. The answer below it stays the loudest thing in the message. */
@@ -1493,6 +1537,96 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
   vertical-align: 0.32em;
 }
 .dsc-cite:hover { background: var(--dsc-brand-soft-strong); }
+
+/* ---------- knowledge provenance ----------
+   A quieter sibling of the web-source footer: the answer's local material and
+   the exact files it came from, never fed back into the model. */
+.dsc-knowledge-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 11.4px;
+  line-height: 1.5;
+  color: var(--dsc-muted);
+}
+.dsc-knowledge-note .dsc-icon { flex: none; color: var(--dsc-link); }
+.dsc-knowledge-note.is-warning, .dsc-knowledge-note.is-warning .dsc-icon { color: var(--dsc-warn); }
+.dsc-knowledge-note-bases { opacity: 0.82; }
+.dsc-knowledge-sources { margin-top: 12px; }
+.dsc-knowledge-sources-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsc-muted);
+  font-size: 11.9px;
+  font-weight: 600;
+}
+.dsc-knowledge-sources-toggle:hover { background: var(--dsc-hover); color: var(--dsc-text); }
+.dsc-knowledge-sources-toggle .dsc-icon:first-child { color: var(--dsc-link); }
+.dsc-knowledge-chevron { transition: transform var(--dsc-fast) ease; }
+.dsc-knowledge-chevron.is-open { transform: rotate(180deg); }
+.dsc-knowledge-sources-body { margin-top: 6px; }
+.dsc-knowledge-source-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--dsc-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-layer) 70%, var(--dsc-bg));
+}
+.dsc-knowledge-source {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+}
+.dsc-knowledge-source:hover { background: var(--dsc-hover); }
+.dsc-knowledge-source-index {
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: var(--dsc-brand-soft);
+  color: var(--dsc-link);
+  font-size: 10.2px;
+  font-weight: 700;
+}
+.dsc-knowledge-source-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dsc-knowledge-source-name {
+  font-size: 12.3px;
+  font-weight: 550;
+  line-height: 1.42;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-knowledge-source-path,
+.dsc-knowledge-source-locator {
+  font-size: 10.6px;
+  color: var(--dsc-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-knowledge-source-locator { color: var(--dsc-link); }
+.dsc-knowledge-source-note { margin: 7px 2px 0; font-size: 10.8px; color: var(--dsc-muted); }
 
 /* ---------- math ----------
    A compact TeX renderer (32-math.js) emits typed spans; the Harness page
@@ -2367,6 +2501,121 @@ h4.dsc-heading, h5.dsc-heading, h6.dsc-heading { font-size: 15px; }
 .dsc-form-modal .dsc-field { gap: 8px; }
 .dsc-form-modal .dsc-input { height: 38px; font-size: 13.2px; }
 .dsc-modal-foot-note:empty { min-height: 1px; }
+
+/* ---------- knowledge base dialog ----------
+   A short, list-first manager: one row per folder, a switch for this chat, and
+   rename/remove on the row itself. No separate settings page. */
+.dsc-knowledge-modal { width: min(560px, calc(100vw - 32px)); }
+.dsc-knowledge-backdrop { padding: 10px; }
+.dsc-knowledge-head { min-width: 0; }
+.dsc-knowledge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(58vh, 480px);
+  padding: 14px 20px 16px;
+}
+.dsc-knowledge-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 18px;
+  text-align: center;
+  color: var(--dsc-muted);
+  font-size: 12.2px;
+  line-height: 1.6;
+}
+.dsc-knowledge-empty p { margin: 0; max-width: 38ch; }
+.dsc-knowledge-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--dsc-brand-soft);
+  color: var(--dsc-link);
+}
+.dsc-knowledge-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dsc-knowledge-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--dsc-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsc-layer) 82%, var(--dsc-bg));
+}
+.dsc-knowledge-row.is-enabled {
+  border-color: color-mix(in srgb, var(--dsc-link) 34%, var(--dsc-border));
+  background: var(--dsc-brand-soft);
+}
+.dsc-knowledge-row.is-missing { border-color: color-mix(in srgb, var(--dsc-warn) 38%, var(--dsc-border)); }
+.dsc-knowledge-switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 1px solid var(--dsc-border);
+  border-radius: 8px;
+  background: var(--dsc-field);
+  color: var(--dsc-muted);
+}
+.dsc-knowledge-switch:hover:not(:disabled) { background: var(--dsc-hover); color: var(--dsc-text); }
+.dsc-knowledge-switch.is-on { background: var(--dsc-link); border-color: transparent; color: var(--dsc-on-brand); }
+.dsc-knowledge-switch:disabled { opacity: 0.45; }
+.dsc-knowledge-entry { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.dsc-knowledge-titleline { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.dsc-knowledge-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-knowledge-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dsc-brand-soft-strong);
+  color: var(--dsc-link);
+  font-size: 10px;
+  font-weight: 650;
+}
+.dsc-knowledge-path {
+  font-size: 10.8px;
+  line-height: 1.45;
+  color: var(--dsc-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.dsc-knowledge-meta { font-size: 10.6px; color: var(--dsc-muted); }
+.dsc-knowledge-meta.is-warning { color: var(--dsc-warn); }
+.dsc-knowledge-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.dsc-knowledge-rename { display: flex; align-items: center; gap: 6px; }
+.dsc-knowledge-rename .dsc-input { height: 30px; font-size: 12.2px; min-width: 0; }
+.dsc-knowledge-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--dsc-error) 8%, transparent);
+  color: var(--dsc-error);
+  font-size: 11.4px;
+  line-height: 1.5;
+}
+.dsc-knowledge-foot { flex-wrap: wrap; align-items: flex-end; }
+.dsc-knowledge-privacy { flex: 1; min-width: 220px; margin: 0; font-size: 10.9px; line-height: 1.55; color: var(--dsc-muted); }
+.dsc-knowledge-foot .dsc-primary-button { display: inline-flex; align-items: center; gap: 6px; }
 .dsc-modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--dsc-border); }
 .dsc-modal-head h2 { margin: 0; font-size: 16.5px; font-weight: 620; letter-spacing: -0.01em; }
 .dsc-modal-sub { margin: 4px 0 0; font-size: 11.9px; color: var(--dsc-muted); line-height: 1.55; }

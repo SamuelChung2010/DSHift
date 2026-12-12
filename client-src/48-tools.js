@@ -39,6 +39,23 @@ const BUILTIN_CHAT_TOOLS = [
     run: () => chatActions.openFilePicker('tools-menu'),
   },
   {
+    id: 'knowledge-base',
+    kind: 'action',
+    surface: 'menu',
+    icon: 'book',
+    labelKey: 'knowledgeBase',
+    hintKey: 'knowledgeBaseHint',
+    order: 15,
+    // The Host owns the folders and the retrieval. An older Host without the
+    // knowledge block keeps the entry disabled instead of opening a dead dialog.
+    available: state => (
+      state.bootData?.knowledge?.enabled === true
+        ? { enabled: true }
+        : { enabled: false, reasonKey: 'toolUnavailable' }
+    ),
+    run: () => chatActions.openKnowledge(),
+  },
+  {
     id: 'web-search',
     kind: 'toggle',
     surface: 'composer',
@@ -143,6 +160,8 @@ function toolsMenuState(state) {
     modelConfig: state.modelConfig,
     auth: state.auth,
     limits: state.limits,
+    bootData: state.bootData,
+    knowledge: state.knowledge,
   }
 }
 

@@ -27,6 +27,7 @@ test('host entry registers owner-only routes and disposes them', async () => {
     '/api/deepseek-chat/bootstrap',
     '/api/deepseek-chat/profile',
     '/api/deepseek-chat/conversation',
+    '/api/deepseek-chat/knowledge',
     '/api/deepseek-chat/upload',
     '/api/deepseek-chat/asr',
     '/api/deepseek-chat/stream',

@@ -1332,6 +1332,185 @@ function ImportDialog() {
   )
 }
 
+/**
+ * Local knowledge base manager.
+ *
+ * The Host owns the folders; this dialog only lists them, adds one through the
+ * native directory picker, and switches per-conversation membership. Removing a
+ * base never touches the folder on disk, and the privacy note says exactly what
+ * leaves the machine.
+ */
+function KnowledgeDialog() {
+  const t = useT()
+  const knowledge = useChat(state => state.knowledge)
+  const [renamingId, setRenamingId] = React.useState(null)
+  const [renameDraft, setRenameDraft] = React.useState('')
+  const close = () => chatActions.closeKnowledge()
+  const bases = Array.isArray(knowledge.bases) ? knowledge.bases : []
+  const selected = Array.isArray(knowledge.selected) ? knowledge.selected : []
+  const busy = knowledge.busy === true
+  const beginRename = (base) => {
+    setRenamingId(base.id)
+    setRenameDraft(base.name)
+  }
+  const cancelRename = () => {
+    setRenamingId(null)
+    setRenameDraft('')
+  }
+  const commitRename = () => {
+    const id = renamingId
+    const name = renameDraft
+    cancelRename()
+    if (id !== null) void chatActions.renameKnowledgeBase(id, name)
+  }
+  const requestRemove = (base) => {
+    chatStore.set({
+      confirm: {
+        title: t('knowledgeRemoveTitle'),
+        message: t('knowledgeRemoveMessage', { name: base.name }),
+        confirmLabel: t('knowledgeRemove'),
+        danger: true,
+        onConfirm: () => chatActions.removeKnowledgeBase(base.id),
+      },
+    })
+  }
+  const atLimit = bases.length >= (knowledge.max ?? 8)
+  return h(ModalBackdrop, { onDismiss: close, className: 'dsc-knowledge-backdrop' },
+    h('div', {
+      className: 'dsc-modal dsc-knowledge-modal',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': t('knowledgeTitle'),
+    },
+      h('header', { className: 'dsc-modal-head' },
+        h('div', { className: 'dsc-knowledge-head' },
+          h('h2', null, t('knowledgeTitle')),
+          h('p', { className: 'dsc-modal-sub' }, t('knowledgeSubtitle')),
+        ),
+        h('button', {
+          type: 'button',
+          className: 'dsc-icon-button',
+          title: t('close'),
+          'aria-label': t('close'),
+          autoFocus: true,
+          onClick: close,
+        }, h(Icon, { name: 'close', size: 16 })),
+      ),
+      h('div', { className: 'dsc-modal-body dsc-knowledge-body' },
+        knowledge.loading === true && bases.length === 0
+          ? h('div', { className: 'dsc-knowledge-empty' }, h(Spinner, { size: 20 }), h('p', null, t('loading')))
+          : bases.length === 0
+            ? h('div', { className: 'dsc-knowledge-empty' },
+                h('span', { className: 'dsc-knowledge-empty-icon' }, h(Icon, { name: 'book', size: 22 })),
+                h('p', null, t('knowledgeEmpty')),
+              )
+            : h('ul', { className: 'dsc-knowledge-list' }, bases.map((base) => {
+              const enabled = selected.includes(base.id)
+              return h('li', {
+                key: base.id,
+                className: cx(
+                  'dsc-knowledge-row',
+                  enabled && 'is-enabled',
+                  base.missing && 'is-missing',
+                ),
+              },
+                h('button', {
+                  type: 'button',
+                  role: 'switch',
+                  className: cx('dsc-knowledge-switch', enabled && 'is-on'),
+                  'aria-checked': enabled,
+                  'aria-label': `${base.name}: ${enabled ? t('knowledgeSelected') : t('knowledgeEnable')}`,
+                  title: enabled ? t('knowledgeSelected') : t('knowledgeEnable'),
+                  disabled: busy || (base.missing === true && !enabled),
+                  onClick: () => chatActions.toggleKnowledgeBase(base.id),
+                }, h(Icon, { name: enabled ? 'check' : 'folder', size: 15 })),
+                h('div', { className: 'dsc-knowledge-entry' },
+                  renamingId === base.id
+                    ? h('div', { className: 'dsc-knowledge-rename' },
+                        h('input', {
+                          className: 'dsc-input',
+                          value: renameDraft,
+                          maxLength: 60,
+                          autoFocus: true,
+                          'aria-label': t('knowledgeRename'),
+                          onChange: event => setRenameDraft(event.target.value),
+                          onKeyDown: (event) => {
+                            if (event.key === 'Enter' && event.nativeEvent.isComposing !== true) {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              commitRename()
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              cancelRename()
+                            }
+                          },
+                        }),
+                        h('button', {
+                          type: 'button',
+                          className: 'dsc-inline-button',
+                          onClick: commitRename,
+                        }, t('knowledgeRenameSave')),
+                        h('button', {
+                          type: 'button',
+                          className: 'dsc-inline-button',
+                          onClick: cancelRename,
+                        }, t('knowledgeRenameCancel')),
+                      )
+                    : h('div', { className: 'dsc-knowledge-titleline' },
+                        h('span', { className: 'dsc-knowledge-name', title: base.name }, base.name),
+                        enabled ? h('span', { className: 'dsc-knowledge-badge' }, t('knowledgeSelected')) : null,
+                      ),
+                  h('span', { className: 'dsc-knowledge-path', title: base.path }, base.path),
+                  h('span', {
+                    className: cx('dsc-knowledge-meta', base.missing === true && 'is-warning'),
+                  }, base.missing === true
+                    ? t('knowledgeMissing')
+                    : t('knowledgeFileCount', { count: base.fileCount ?? 0 })),
+                ),
+                h('div', { className: 'dsc-knowledge-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-icon-button is-small',
+                    title: t('knowledgeRename'),
+                    'aria-label': t('knowledgeRename'),
+                    disabled: busy,
+                    onClick: () => beginRename(base),
+                  }, h(Icon, { name: 'pencil', size: 14 })),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-icon-button is-small is-danger',
+                    title: t('knowledgeRemove'),
+                    'aria-label': t('knowledgeRemove'),
+                    disabled: busy,
+                    onClick: () => requestRemove(base),
+                  }, h(Icon, { name: 'trash', size: 14 })),
+                ),
+              )
+            })),
+        knowledge.error !== ''
+          ? h('p', { className: 'dsc-knowledge-error' },
+              h(Icon, { name: 'warning', size: 14 }),
+              h('span', null, knowledge.error),
+            )
+          : null,
+      ),
+      h('footer', { className: 'dsc-modal-foot dsc-knowledge-foot' },
+        h('p', { className: 'dsc-knowledge-privacy' }, t('knowledgePrivacy')),
+        h('button', {
+          type: 'button',
+          className: 'dsc-primary-button',
+          disabled: busy || atLimit,
+          onClick: () => { void chatActions.addKnowledgeBase() },
+        },
+          h(Icon, { name: 'folderPlus', size: 15 }),
+          busy ? t('knowledgeAdding') : t('knowledgeAdd'),
+        ),
+      ),
+    ),
+  )
+}
+
 function ConfirmDialog() {  const t = useT()
   const confirm = useChat(state => state.confirm)
   if (confirm === null) return null

@@ -151,6 +151,12 @@ const IconImport = props => h(IconBase, props,
   h('path', { d: 'M12 3.5v9.5M8.2 9.4l3.8 3.8 3.8-3.8' }),
   h('path', { d: 'M4.5 14.5v2.8A2.7 2.7 0 0 0 7.2 20h9.6a2.7 2.7 0 0 0 2.7-2.7v-2.8' }),
 )
+/** Knowledge base: an open book, the same outline weight as the other tools. */
+const IconBook = props => h(IconBase, props,
+  h('path', { d: 'M4 5.8A1.8 1.8 0 0 1 5.8 4H11v15H5.8A1.8 1.8 0 0 1 4 17.2V5.8Z' }),
+  h('path', { d: 'M20 5.8A1.8 1.8 0 0 0 18.2 4H13v15h5.2a1.8 1.8 0 0 0 1.8-1.8V5.8Z' }),
+  h('path', { d: 'M6.8 8.2h1.8M6.8 11h1.8M15.4 8.2h1.8M15.4 11h1.8' }),
+)
 /** Outline microphone: the same quiet weight as the native composer icons. */
 const IconMicrophone = props => h(IconBase, props,
   h('rect', { x: 9, y: 3.2, width: 6, height: 10.2, rx: 3 }),
@@ -195,6 +201,7 @@ const ICONS = {
   folder: IconFolder,
   folderPlus: IconFolderPlus,
   folderMinus: IconFolderMinus,
+  book: IconBook,
   archive: IconArchive,
   continue: IconArrowDownToLine,
   import: IconImport,

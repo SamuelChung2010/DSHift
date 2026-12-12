@@ -27,7 +27,7 @@ cordis.patch.yml          DSH profile 插件行与默认配置
 
 - **Host**：`index.js` + `lib/`。通过 `ctx.connection.fetch` 注册 owner-only 路由；持有 API Key、调用 DeepSeek、读写本机文件、执行导入和记忆提取。浏览器不直接接触凭证。
 - **Client**：`client.js`。通过 `shell.overlay` 渲染全屏 Chat，并在同一个 overlay 注册 root 级的 `deepseek-chat-mode:mode-switch`，作为 Chat / Agent 共享的顶层导航。所有样式使用 `--dsw-*` 主题变量。
-- **数据路径**：固定为 `$DSH_HOME/deepseek-chat/`。内部 ID、`state.json` v2 结构、`memory.json`、`model-config.json` 和导入媒体路径都不因改名而改变。
+- **数据路径**：固定为 `$DSH_HOME/deepseek-chat/`。内部 ID、`state.json` v2 结构、`memory.json`、`model-config.json`、`knowledge.json` 和导入媒体路径都不因改名而改变。
 
 Host 路由：
 
@@ -41,6 +41,7 @@ Host 路由：
 | `/api/deepseek-chat/profile` | 读取已登录账号显示名（Host 缓存 60 秒） |
 | `/api/deepseek-chat/import/*` | 上传、预览、启动、状态、取消、丢弃、媒体读取 |
 | `/api/deepseek-chat/memory` | 记忆读写、预览、导入、概述、Ask/确认与 AI 整理 |
+| `/api/deepseek-chat/knowledge` | 知识库列表、添加、移除、重命名与按会话启用 |
 
 ## 状态管理
 
@@ -179,6 +180,15 @@ registerChatTool({
 
 `/api/deepseek-chat/memory` 提供读写、预览、导入、概述刷新、Ask/确认和 AI 整理动作。`stream` 在构造请求时注入相关记忆，并在回复结束后异步触发自动提取；提取失败只记一条警告，不影响聊天。删除记忆留下墓碑，旧聊天之后的自动提取不能把它加回来。导入会话的记忆提取只读取当前分支消息，成功后写入 `source.memoryExtractedAt`；接口契约见 [memory-integration.md](memory-integration.md)。
 
+## 知识库管线
+
+- `lib/knowledge-files.js`：所有知识库文件访问的唯一入口。`verifyKnowledgeRoot` 用 `realpath` 规范化用户选择的目录；`scanKnowledgeFiles` 不跟随符号链接/junction，跳过隐藏目录与依赖目录；`readKnowledgeBytes` 以只读标志打开，并在打开前再次证明真实路径位于根目录内。
+- `lib/knowledge-pdf.js`：解析间接对象、对象流、页面树、FlateDecode 内容流与 ToUnicode CMap，输出带页码的文本层。扫描版 PDF 没有文本层时返回空页面，由上层报告不可读。
+- `lib/knowledge-text.js`：CJK 双字分词、拉丁词分词、路径/正文评分、段落切分、匹配窗口截取；DOCX/PPTX 的 XML 文本提取也在这里。
+- `lib/knowledge.js`：`knowledge.json` 的读写、文件夹增删改、内存扫描/文本缓存、检索排序与提示块构造。
+
+`stream` 在保存本轮消息前完成检索：读取会话的 `knowledgeBaseIds`，在启用的知识库内按文件名和正文评分，最多解析 40 个候选文件，取前 3 个来源、总计约 9,000 字符，作为独立提示块追加到 `system`。回答只持久化来源元数据（知识库名、相对路径、页码/幻灯片），不持久化摘录正文。检索失败或没有命中时注入明确的“未读取/未找到”指令，模型不得假装读过文件。
+
 ## 安全边界
 
 - 所有 Host 路由都注册为 owner-only，浏览器不能直接访问本机文件或 API Key。
@@ -186,6 +196,7 @@ registerChatTool({
 - 导入 ZIP 不信任条目名、路径、大小或 CRC，解析过程不写任意路径。
 - 交接只调用 Harness 原生 `sessionController` 与 `workspaceRegistry`，不复制另一套工作区存储。
 - 长期记忆是本地启发式检索，不引入向量数据库或第三方 Embedding 服务。
+- 知识库只读由 Host 代码保证：根目录经 `realpath` 规范化，文件真实路径必须位于根内，扫描跳过链接，读取使用 `r` 标志；知识库目录从不交给 Agent 工具，模型只收到命中片段。配置写入 `knowledge.json` 与会话的 `knowledgeBaseIds`，不写原始文件。
 
 ## 测试与可观测性
 

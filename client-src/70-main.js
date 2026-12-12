@@ -87,6 +87,8 @@ if (typeof globalThis.__DSC_TEST_HOOK__ === 'function') {
     FolderAddDialog,
     ArchiveDialog,
     ImportDialog,
+    KnowledgeDialog,
+    KnowledgePanel,
     ImportMemoryDialog,
     filterImportRows,
     importDateLabel,
