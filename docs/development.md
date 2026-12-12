@@ -95,7 +95,7 @@ Beta 4 的性能数据和根因分析见 [docs/perf/long-chat-performance.md](pe
 
 ## 发布
 
-1. 更新 `package.json` 版本，按需更新 `CHANGELOG.md` 与 README 发布说明；版本号遵循 semver prerelease。
+1. 更新 `package.json` 版本，按需更新 `CHANGELOG.md` 与 README 发布说明；版本号遵循 semver；正式版发布前移除 prerelease 后缀。
 2. 运行全部测试、检查与冒烟；确认 `client.js` 与源码一致。
 3. `npm pack` 生成 `.tgz`；解压后压缩为 `.zip`；生成 `SHA256SUMS.txt`、`PACKAGE_CONTENTS.txt` 与验证记录。
 4. 在 GitHub Release 发布 tag 与安装包；安装包可以在 DSH Plugins 页面或 `plugin_manager install_bundle` 使用。

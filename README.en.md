@@ -8,9 +8,9 @@
 
 **Go from conversation to action inside DeepSeek Harness.**
 
-DSHift adds a native **DeepSeek Chat mode** alongside Agent mode in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Import DeepSeek chat history, bring long-term memory over from other platforms, and hand conversations off to Agent as tasks. Since v0.4.0, Chat also supports **voice input**; v0.5.0 adds **local read-only knowledge bases** (in development, awaiting review).
+DSHift adds a native **DeepSeek Chat mode** alongside Agent mode in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Import DeepSeek chat history, bring long-term memory over from other platforms, and hand conversations off to Agent as tasks. Since v0.4.0, Chat also supports **voice input**; v1.0.0 adds **local read-only knowledge bases** and marks the first stable release.
 
-> **v0.5.0 (in development) — Knowledge Base**: add one or more local folders and Chat will find relevant courseware and notes for your question, read only the needed excerpts, and cite the source. The original files stay read-only.
+> **v1.0.0 — Knowledge Base**: add one or more local folders and Chat will find relevant courseware and notes for your question, read only the needed excerpts, and cite the source. The original files stay read-only.
 
 ## Quick start
 

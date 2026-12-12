@@ -8,9 +8,9 @@
 
 **从对话到行动，都在 DeepSeek Harness 内完成。**
 
-DSHift 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）加入原生 **DeepSeek Chat 模式**，与 Agent 模式并列。你可以导入 DeepSeek 聊天记录、跨平台迁移长期记忆，并把讨论直接交给 Agent 执行。从 v0.4.0 起，Chat 还支持 **语音输入**；v0.5.0 增加 **本地只读知识库**（开发中，等待体验与审核）。
+DSHift 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）加入原生 **DeepSeek Chat 模式**，与 Agent 模式并列。你可以导入 DeepSeek 聊天记录、跨平台迁移长期记忆，并把讨论直接交给 Agent 执行。从 v0.4.0 起，Chat 还支持 **语音输入**；v1.0.0 增加 **本地只读知识库**，这是 DSHift 的首个正式版。
 
-> **v0.5.0（开发中）— Knowledge Base**：添加一个或多个本机文件夹，Chat 会在提问时自动检索课件与资料，按需读取片段并标注来源；原始文件始终只读。
+> **v1.0.0 — 本地知识库**：添加一个或多个本机文件夹，Chat 会在提问时自动检索课件与资料，按需读取片段并标注来源；原始文件始终只读。
 
 ## 快速开始
 

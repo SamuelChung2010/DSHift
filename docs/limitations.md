@@ -1,6 +1,6 @@
 # 已知限制
 
-DSHift 仍是 beta。本文列出兼容性、功能边界、性能测试范围和数据限制；安装与使用见 [README](../README.md) 和 [用户指南](user-guide.md)。
+DSHift 已发布 v1.0.0 正式版。本文列出兼容性、功能边界、性能测试范围和数据限制；安装与使用见 [README](../README.md) 和 [用户指南](user-guide.md)。
 
 ## 兼容性与平台
 
@@ -79,8 +79,8 @@ DSHift 仍是 beta。本文列出兼容性、功能边界、性能测试范围�
 
 ## 版本状态
 
-- 当前为 **beta**。安装前备份 DSH profile，先在非关键 profile 中试用。
-- 从 `v0.3.0` 升级到 `v0.4.0` 无数据格式变化，无需迁移；跨大版本升级请先备份 `$DSH_HOME/deepseek-chat/`。
+- 当前为 **v1.0.0 正式版**。升级前建议备份 DSH profile。
+- 从 `v0.4.0` 升级到 `v1.0.0` 无数据格式变化，首次使用知识库时会自动创建 `knowledge.json`；跨大版本升级请先备份 `$DSH_HOME/deepseek-chat/`。
 - 发布说明、安装包与校验信息见 [GitHub Releases](https://github.com/SamuelChung2010/DSHift/releases)。
 
 ## 相关文档
